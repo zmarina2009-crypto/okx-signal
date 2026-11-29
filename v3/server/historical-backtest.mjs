@@ -67,7 +67,10 @@ export function simulatePosition({ bars, entryIndex, direction, entryPrice, stop
   if (!(riskPerUnit > 0)) return null;
   const targetPrice = entryPrice + sign * riskPerUnit * cfg.rewardRisk;
   const riskCapital = capital;
-  const quantity = riskCapital * cfg.riskPercent / 100 / riskPerUnit;
+  // R-multiples are measured against the amount at risk on this position,
+  // not against the entire account balance.
+  const riskBudget = riskCapital * cfg.riskPercent / 100;
+  const quantity = riskBudget / riskPerUnit;
   let breakEvenActive = false;
   const lastIndex = Math.min(bars.length - 1, entryIndex + cfg.maxBarsInTrade - 1);
 
@@ -99,7 +102,7 @@ export function simulatePosition({ bars, entryIndex, direction, entryPrice, stop
       return {
         entryIndex, exitIndex: i, entryPrice, exitPrice, stopPrice, targetPrice,
         direction, regime, exitReason, breakEvenActivated: breakEvenActive,
-        quantity, riskCapital, grossPnl, fees, netPnl, netR: netPnl / riskCapital,
+        quantity, riskCapital, riskBudget, grossPnl, fees, netPnl, netR: netPnl / riskBudget,
         barsHeld: i - entryIndex + 1
       };
     }
@@ -115,8 +118,8 @@ export function simulatePosition({ bars, entryIndex, direction, entryPrice, stop
   return {
     entryIndex, exitIndex: lastIndex, entryPrice, exitPrice, stopPrice, targetPrice,
     direction, regime, exitReason: "data_end_or_time_limit",
-    breakEvenActivated: breakEvenActive, quantity, riskCapital, grossPnl, fees,
-    netPnl, netR: netPnl / riskCapital, barsHeld: lastIndex - entryIndex + 1
+    breakEvenActivated: breakEvenActive, quantity, riskCapital, riskBudget, grossPnl, fees,
+    netPnl, netR: netPnl / riskBudget, barsHeld: lastIndex - entryIndex + 1
   };
 }
 
