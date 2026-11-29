@@ -393,12 +393,14 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     });
   }
 
+  const reversalDirections = new Set();
   if (cfg.volumeRsiEnabled && volumeSpike) {
     const candidates = [];
     if (rsiLong) candidates.push("LONG");
     if (rsiShort) candidates.push("SHORT");
 
     for (const direction of candidates) {
+      reversalDirections.add(direction);
       if (cfg.requireBos && (!bos || bos.direction !== direction)) continue;
       if (mergeRsiRepeat(state, pair, tf, candle, direction, cfg, now)) continue;
 
@@ -426,6 +428,9 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     if (currentRsi < 50 && currentRsi < previousRsi) momentumCandidates.push("SHORT");
 
     for (const direction of momentumCandidates) {
+      // A candle can satisfy both reversal and momentum RSI rules. The reversal
+      // pass owns that direction for this candle, so do not count it twice.
+      if (reversalDirections.has(direction)) continue;
       if (cfg.requireBos && (!bos || bos.direction !== direction)) continue;
       // Momentum and reversal triggers in the same direction belong to one
       // active price situation and should share the existing journal cluster.
