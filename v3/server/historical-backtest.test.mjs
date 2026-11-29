@@ -69,6 +69,19 @@ test("break-even is activated after +1R and applied from the next candle", () =>
   assert.equal(trade.netPnl, 0);
 });
 
+test("net R is measured against the configured position risk budget, not the full account", () => {
+  const bars = [{ ts:1, o:100, h:102, l:99, c:102, v:10 }];
+  const trade = simulatePosition({
+    bars, entryIndex:0, direction:"LONG", entryPrice:100, stopPrice:98,
+    capital:10_000,
+    config:{ riskPercent:0.5, rewardRisk:5, breakEvenAtR:1, feeRate:0, slippageRate:0 }
+  });
+  assert.equal(trade.riskCapital, 10_000);
+  assert.equal(trade.riskBudget, 50);
+  assert.equal(trade.netPnl, 50);
+  assert.equal(trade.netR, 1);
+});
+
 test("when stop and target occur in the same candle, the conservative stop wins", () => {
   const bars = [{ ts:1,o:100,h:111,l:97,c:105 }];
   const trade = simulatePosition({
