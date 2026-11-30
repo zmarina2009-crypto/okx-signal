@@ -5,12 +5,13 @@
 })(typeof window !== "undefined" ? window : null, function () {
   "use strict";
 
-  const ALERT_DEFAULTS = { volume: true, rsi: true, sma: true, vp: true, comboEnabled: false };
+  const ALERT_DEFAULTS = { volume: true, rsi: true, sma: true, vp: true, comboEnabled: false, hiddenDivergenceEnabled: true };
   const SCALPING_DEFAULTS = { enabled: true, volumeRsiEnabled: true, bosEnabled: true, bosAlerts: true, hiddenDivergenceEnabled: true };
-  const SOURCES = ["volume", "rsi", "sma", "vpPoc", "vpOther", "bos", "combo", "scalping", "hiddenDivergence"];
+  const SOURCES = ["volume", "rsi", "sma", "vpPoc", "vpOther", "bos", "combo", "scalping", "hiddenDivergence", "hidden-divergence-alert"];
   const SOURCE_LABELS = {
     volume: "Volume", rsi: "RSI", sma: "SMA21", vpPoc: "VP POC",
-    vpOther: "VP", bos: "BOS", combo: "COMBO", scalping: "Scalping", hiddenDivergence: "Скрытая дивергенция"
+    vpOther: "VP", bos: "BOS", combo: "COMBO", scalping: "Scalping", hiddenDivergence: "Скрытая дивергенция",
+    "hidden-divergence-alert": "Скрытая дивергенция · Alerts"
   };
 
   function readStored(storage, key, defaults) {
@@ -38,7 +39,8 @@
         rsi: asEnabled(alerts, "rsi", ALERT_DEFAULTS.rsi),
         sma: asEnabled(alerts, "sma", ALERT_DEFAULTS.sma),
         vp: asEnabled(alerts, "vp", ALERT_DEFAULTS.vp),
-        comboEnabled: asEnabled(alerts, "comboEnabled", ALERT_DEFAULTS.comboEnabled)
+        comboEnabled: asEnabled(alerts, "comboEnabled", ALERT_DEFAULTS.comboEnabled),
+        hiddenDivergenceEnabled: asEnabled(alerts, "hiddenDivergenceEnabled", ALERT_DEFAULTS.hiddenDivergenceEnabled)
       },
       scalping: {
         enabled: asEnabled(scalping, "enabled", SCALPING_DEFAULTS.enabled),
@@ -53,6 +55,7 @@
   function sourceFor(meta) {
     const kind = String(meta && meta.kind || "").toLowerCase();
     const label = String(meta && meta.label || "").toLowerCase();
+    if (kind === "hidden-divergence-alert") return "hidden-divergence-alert";
     if (kind === "hidden-divergence" || label.startsWith("hidden-")) return "hiddenDivergence";
     if (kind === "vp") return /\bpoc\b/.test(label) ? "vpPoc" : "vpOther";
     if (kind === "rsi-repeat" || (kind === "rsi" && /(повтор|repeat)/.test(label))) return "scalping";
@@ -113,6 +116,7 @@
       case "bos": return !!(scalping.enabled && scalping.bosEnabled && scalping.bosAlerts);
       case "scalping": return !!(scalping.enabled && scalping.volumeRsiEnabled);
       case "hiddenDivergence": return !!(scalping.enabled && scalping.hiddenDivergenceEnabled);
+      case "hidden-divergence-alert": return !!alerts.hiddenDivergenceEnabled;
       default: return false;
     }
   }
