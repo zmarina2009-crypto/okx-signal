@@ -8,7 +8,7 @@ function storage(values) {
 
 const allIndicatorsOff = {
   alerts: { volume: false, rsi: false, sma: false, vp: false, comboEnabled: false },
-  scalping: { enabled: true, volumeRsiEnabled: true, bosEnabled: true, bosAlerts: true }
+  scalping: { enabled: true, volumeRsiEnabled: true, bosEnabled: true, bosAlerts: true, hiddenDivergenceEnabled: true }
 };
 
 test("reads disabled alert checkboxes while keeping the separate scalping module enabled", () => {
@@ -78,4 +78,41 @@ test("keeps scalping RSI repeats separate from the standalone RSI checkbox", () 
 
 test("fails closed for unknown marker kinds", () => {
   assert.equal(forDisplay({ kind: "unknown-indicator" }, allIndicatorsOff), null);
+});
+test("hidden divergence markers remain visible when Volume + RSI is disabled", () => {
+  const marker = {
+    kind: "scalping",
+    label: "HIDDEN-BULLISH-DIVERGENCE",
+    direction: "LONG",
+    eventCount: 1
+  };
+  const view = forDisplay(marker, {
+    alerts: allIndicatorsOff.alerts,
+    scalping: {
+      enabled: true,
+      volumeRsiEnabled: false,
+      bosEnabled: false,
+      bosAlerts: false,
+      hiddenDivergenceEnabled: true
+    }
+  });
+  assert.deepEqual(view, {
+    sources: ["hiddenDivergence"],
+    label: "Скрытая дивергенция",
+    eventCount: 1
+  });
+});
+
+test("hidden divergence marker can be hidden independently", () => {
+  const marker = { kind: "scalping", label: "HIDDEN-BEARISH-DIVERGENCE", eventCount: 1 };
+  assert.equal(forDisplay(marker, {
+    alerts: allIndicatorsOff.alerts,
+    scalping: {
+      enabled: true,
+      volumeRsiEnabled: true,
+      bosEnabled: true,
+      bosAlerts: true,
+      hiddenDivergenceEnabled: false
+    }
+  }), null);
 });
