@@ -130,3 +130,7 @@ Stop modes:
 Defaults preserve the agreed test assumptions: 0.5% risk per trade, 1:5 reward/risk, break-even after +1R, fees and slippage included, no partial exits or trailing stop. If stop and target are both touched in one candle, the simulator conservatively assumes the stop was hit first.
 
 The first QA pass should use ZEC and NEAR. Add SOL and XRP only after reviewing the initial data quality and results. Historical output is research data, not a promise of future performance.
+
+### Hidden divergence trend-continuation model
+
+V3 can scan hidden bullish divergence (price higher low / RSI lower low) and hidden bearish divergence (price lower high / RSI higher high) as a separate trend-continuation signal. It is eligible only when the market-regime classifier confirms the same TREND direction, so WAIT, FLAT and REVERSAL states do not qualify. Swing pivots are confirmed only after the configured right-side candles close; the detector emits on that confirmation close and does not use future candles. Historical backtests report this model in a separate virtual portfolio so it does not change the existing Volume + RSI / reversal baseline. The UI provides an independent enable switch and minimum RSI-difference threshold.
