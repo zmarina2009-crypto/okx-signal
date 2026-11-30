@@ -102,6 +102,8 @@ test("historical tester returns a stable empty report when there are no actionab
   });
   assert.equal(result.pair, "ZEC-USDT-SWAP");
   assert.equal(result.summary.trades, 0);
+  assert.equal(result.hiddenDivergence.summary.trades, 0);
+  assert.equal(result.diagnostics.hiddenDivergence.signals, 0);
   assert.equal(result.data.candles, sampleBars.length);
 });
 
