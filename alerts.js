@@ -95,7 +95,8 @@
   }
   function hiddenDivergenceRsiSeries(bars,period){
     const n=Math.max(2,Math.round(Number(period)||14));
-    return (Array.isArray(bars)?bars:[]).map((_,index)=>rsi(bars.slice(0,index+1),n));
+    const data=Array.isArray(bars)?bars:[];
+    return data.map((_,index)=>rsi(data.slice(0,index+1),n));
   }
   function confirmedSwingPivots(bars,length,type){
     const field=type==="high"?"h":"l",pivots=[],lastCandidate=bars.length-1-length;
@@ -122,18 +123,20 @@
     let bullish=null,bearish=null;
     if(lows.length>=2){
       const previous=lows[lows.length-2],current=lows[lows.length-1];
-      const previousRsi=Number(rsiValues[previous.index]),currentRsi=Number(rsiValues[current.index]);
+      const previousRaw=rsiValues[previous.index],currentRaw=rsiValues[current.index];
+      const previousRsi=Number(previousRaw),currentRsi=Number(currentRaw);
       const rsiDelta=previousRsi-currentRsi;
-      if(current.index===latestCandidateIndex&&current.price>previous.price&&
+      if(current.index===latestCandidateIndex&&current.price>previous.price&&previousRaw!=null&&currentRaw!=null&&
         Number.isFinite(previousRsi)&&Number.isFinite(currentRsi)&&rsiDelta>0&&rsiDelta>=minimumDelta){
         bullish={type:"HIDDEN_BULLISH",direction:"LONG",previousPivot:previous,currentPivot:current,previousRsi,currentRsi,rsiDelta};
       }
     }
     if(highs.length>=2){
       const previous=highs[highs.length-2],current=highs[highs.length-1];
-      const previousRsi=Number(rsiValues[previous.index]),currentRsi=Number(rsiValues[current.index]);
+      const previousRaw=rsiValues[previous.index],currentRaw=rsiValues[current.index];
+      const previousRsi=Number(previousRaw),currentRsi=Number(currentRaw);
       const rsiDelta=currentRsi-previousRsi;
-      if(current.index===latestCandidateIndex&&current.price<previous.price&&
+      if(current.index===latestCandidateIndex&&current.price<previous.price&&previousRaw!=null&&currentRaw!=null&&
         Number.isFinite(previousRsi)&&Number.isFinite(currentRsi)&&rsiDelta>0&&rsiDelta>=minimumDelta){
         bearish={type:"HIDDEN_BEARISH",direction:"SHORT",previousPivot:previous,currentPivot:current,previousRsi,currentRsi,rsiDelta};
       }
@@ -367,7 +370,7 @@
   window.OKXSignalMarkers=Object.assign({},window.OKXSignalMarkers||{},{add:recordAlertMarker});
   // Deterministic test seam: enabled only by the Node test harness, never in the app.
   if(window.__OKX_ALERTS_TEST__){
-    window.__OKXAlertsTest={add:recordAlertMarker,clear:()=>localStorage.removeItem(MARKER_KEY),read:()=>JSON.parse(localStorage.getItem(MARKER_KEY)||"[]"),rsiSeries:hiddenDivergenceRsiSeries,detectHiddenDivergence};
+    window.__OKXAlertsTest={add:recordAlertMarker,clear:()=>localStorage.removeItem(MARKER_KEY),read:()=>JSON.parse(localStorage.getItem(MARKER_KEY)||"[]"),rsiSeries:hiddenDivergenceRsiSeries,detectHiddenDivergence,config:()=>Object.assign({},cfg)};
     return;
   }
   const COMBO_SOURCES=["volume","rsi","sma","vp"];
@@ -552,7 +555,7 @@
         if(divergence){
           const isLong=divergence.direction==="LONG";
           const label=isLong?"HIDDEN BULLISH DIVERGENCE":"HIDDEN BEARISH DIVERGENCE";
-          const fmtPrice=value=>Number(value).toFixed(8).replace(/\\.?0+$/,"");
+          const fmtPrice=value=>Number(value).toFixed(8).replace(/\.?0+$/,"");
           const message=(isLong?"🟢 LONG":"🔴 SHORT")+" • "+label+
             " • цена "+fmtPrice(divergence.previousPivot.price)+" → "+fmtPrice(divergence.currentPivot.price)+
             " • RSI "+divergence.previousRsi.toFixed(1)+" → "+divergence.currentRsi.toFixed(1)+
