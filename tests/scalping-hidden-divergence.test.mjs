@@ -23,6 +23,7 @@ function createHarness() {
 
 const BULLISH_CLOSES = [100,101.548,102.341,105.056,101.992,98.672,100.902,103.697,100.251,101.472,104.619,109.258,112.105,111.652,111.474,110.048,109.628,109.264,106.633,111.497,115.976,119.157,122.193,126.173,129.516,134.42,138.788,135.238,138.571,142.614,145.659,140.903,138.843,135.91,136.694,133.26,129.257,130.11,128.825,132.162,134.311];
 const BEARISH_CLOSES = [150,154.747,156.24,155.137,159.456,160.289,160.835,160.014,161.508,158.874,157.106,157.581,158.987,155.004,157.913,161.121,157.04,157.408,159.891,156.697,152.066,151.947,149.422,154.132,153.401,155.637,152.971,149.662,146.368,146.025,147.194,142.568,141.405,136.617,139.301,138.409,139.089,136.337,139.844,135.953,136.615];
+const BULLISH_CONFIRMATION_CLOSES = BULLISH_CLOSES.slice(0, 39).concat([129.0, 129.0]);
 
 function candles(closes, lastVolume = 10) {
   return closes.map((close, index) => ({
@@ -79,15 +80,15 @@ test("does not alert before the right-side swing candles close or below the RSI 
 });
 
 test("hidden divergence can be disabled without changing the existing Volume + RSI trigger", () => {
-  const disabled = evaluate(BULLISH_CLOSES, "ZEC", { hiddenDivergenceEnabled: false });
+  const disabled = evaluate(BULLISH_CONFIRMATION_CLOSES, "ZEC", { hiddenDivergenceEnabled: false });
   assert.equal(disabled.history.some(item => String(item.label || "").startsWith("HIDDEN-")), false);
-  const normal = evaluate(BULLISH_CLOSES, "ZEC", { volumeRsiEnabled: true }, 1000);
+  const normal = evaluate(BULLISH_CONFIRMATION_CLOSES, "ZEC", { volumeRsiEnabled: true, rsiOversold: 40 }, 1000);
   assert.ok(normal.history.some(item => item.label === "VOL+RSI"));
   assert.ok(normal.history.some(item => item.label === "HIDDEN-BULLISH-DIVERGENCE"));
 });
 
 test("a hidden divergence and a Volume + RSI alert on the same candle are both recorded", () => {
-  const closes = BULLISH_CLOSES.slice(0, 39).concat([129.0, 129.0]);
+  const closes = BULLISH_CONFIRMATION_CLOSES;
   const result = evaluate(closes, "ZEC", { volumeRsiEnabled: true, rsiOversold: 40 }, 1000);
   const labels = result.history.map(item => item.label);
   assert.ok(labels.includes("HIDDEN-BULLISH-DIVERGENCE"));
@@ -95,7 +96,7 @@ test("a hidden divergence and a Volume + RSI alert on the same candle are both r
   assert.equal(result.history.filter(item => item.kind === "scalping").length, 2);
 });
 test("hidden divergence and Volume + RSI use independent cooldowns and remain separate journal entries", () => {
-  const result = evaluate(BULLISH_CLOSES, "ZEC", { volumeRsiEnabled: true }, 1000);
+  const result = evaluate(BULLISH_CONFIRMATION_CLOSES, "ZEC", { volumeRsiEnabled: true, rsiOversold: 40 }, 1000);
   const labels = result.history.map(item => item.label);
   assert.ok(labels.includes("VOL+RSI"));
   assert.ok(labels.includes("HIDDEN-BULLISH-DIVERGENCE"));
