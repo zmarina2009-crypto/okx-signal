@@ -86,6 +86,14 @@ test("hidden divergence can be disabled without changing the existing Volume + R
   assert.ok(normal.history.some(item => item.label === "HIDDEN-BULLISH-DIVERGENCE"));
 });
 
+test("a hidden divergence and a Volume + RSI alert on the same candle are both recorded", () => {
+  const closes = BULLISH_CLOSES.slice(0, 39).concat([129.0, 129.0]);
+  const result = evaluate(closes, "ZEC", { volumeRsiEnabled: true, rsiOversold: 40 }, 1000);
+  const labels = result.history.map(item => item.label);
+  assert.ok(labels.includes("HIDDEN-BULLISH-DIVERGENCE"));
+  assert.ok(labels.includes("VOL+RSI"));
+  assert.equal(result.history.filter(item => item.kind === "scalping").length, 2);
+});
 test("hidden divergence and Volume + RSI use independent cooldowns and remain separate journal entries", () => {
   const result = evaluate(BULLISH_CLOSES, "ZEC", { volumeRsiEnabled: true }, 1000);
   const labels = result.history.map(item => item.label);
