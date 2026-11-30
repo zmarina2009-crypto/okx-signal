@@ -185,7 +185,11 @@ export function runHistoricalBacktest({
   const trades = [];
   const rejected = { noNextCandle:0, invalidStop:0, signalDuringOpenTrade:0 };
   const regimeCounts = { TREND:0, REVERSAL:0, FLAT:0, WAIT:0 };
+  const hiddenDivergenceTrades = [];
+  let hiddenDivergenceBlockedUntilIndex = -1;
+  const hiddenDivergenceDiagnostics = { signals:0, trades:0, signalsBlockedByOpenTrade:0, invalidStop:0, byDirection:{LONG:0,SHORT:0} };
   const diagnostics = {
+    hiddenDivergence: hiddenDivergenceDiagnostics,
     actionableRegimeBars: 0,
     scalpingEvents: 0,
     scalpingEventsOnActionableBars: 0,
@@ -205,22 +209,6 @@ export function runHistoricalBacktest({
   for (let i = 0; i < bars.length - 1; i++) {
     const history = bars.slice(0, i + 1);
     const candleCloseTs = bars[i].ts + tfMs;
-
-    // Evaluate the scalping engine on every completed candle so its state,
-    // RSI clusters and signal history do not skip WAIT/FLAT market bars.
-    const scalpingResult = evaluateScalpingBars(history, normalizedPair, tf, {
-      config: scalpingConfig,
-      state: engineState,
-      now: candleCloseTs
-    });
-    Object.assign(engineState, scalpingResult.state);
-    const scalpingEvents = scalpingResult.events.filter(event => event.kind === "scalping");
-    diagnostics.scalpingEvents += scalpingEvents.length;
-
-    // Signals are still observed while a simulated position is open, but
-    // overlapping entries remain blocked until that position has exited.
-    if (i <= blockedUntilIndex) continue;
-
     const closedProfileBars = higher.filter(bar => bar.ts + profileMs <= candleCloseTs);
     const closedStructureBarsByTimeframe = Object.fromEntries(
       Object.entries(structureBarsByTimeframe || {}).map(([higherTf, higherBars]) => {
@@ -233,10 +221,46 @@ export function runHistoricalBacktest({
       structureBarsByTimeframe: closedStructureBarsByTimeframe,
       timeframe: tf
     });
-    if (Object.hasOwn(regimeCounts, regime.state)) regimeCounts[regime.state]++;
-    for (const reason of regime.reasons || []) {
-      diagnostics.waitReasons[reason] = (diagnostics.waitReasons[reason] || 0) + 1;
+    const scalpingResult = evaluateScalpingBars(history, normalizedPair, tf, {
+      config: scalpingConfig,
+      state: engineState,
+      marketRegime: { state: regime.state, direction: regime.direction },
+      now: candleCloseTs
+    });
+    Object.assign(engineState, scalpingResult.state);
+    const hiddenSignals = scalpingResult.events.filter(event => event.kind === "scalping" && String(event.label || "").startsWith("HIDDEN-"));
+    const scalpingEvents = scalpingResult.events.filter(event => event.kind === "scalping" && !String(event.label || "").startsWith("HIDDEN-"));
+    diagnostics.scalpingEvents += scalpingEvents.length;
+    diagnostics.hiddenDivergence.signals += hiddenSignals.length;
+
+    // Keep this model in an independent virtual portfolio and independent risk path.
+    for (const signal of hiddenSignals) {
+      const direction = signal.direction;
+      if (direction === "LONG" || direction === "SHORT") diagnostics.hiddenDivergence.byDirection[direction]++;
+      if (i <= hiddenDivergenceBlockedUntilIndex) { diagnostics.hiddenDivergence.signalsBlockedByOpenTrade++; continue; }
+      const entryIndex = i + 1;
+      const entryPrice = bars[entryIndex].o;
+      const stopPrice = calculateInitialStop(history, direction, entryPrice, cfg);
+      if (stopPrice == null) { diagnostics.hiddenDivergence.invalidStop++; continue; }
+      const capital = cfg.initialCapital + hiddenDivergenceTrades.reduce((sum, item) => sum + item.netPnl, 0);
+      const trade = simulatePosition({ bars, entryIndex, direction, entryPrice, stopPrice, config:cfg, regime:"TREND", capital });
+      if (!trade) continue;
+      trade.signalTs = bars[i].ts;
+      trade.entryTs = bars[entryIndex].ts;
+      trade.exitTs = bars[trade.exitIndex]?.ts ?? null;
+      trade.pair = normalizedPair;
+      trade.timeframe = tf;
+      trade.signalLabel = signal.label;
+      trade.stopMode = cfg.stopMode;
+      hiddenDivergenceTrades.push(trade);
+      diagnostics.hiddenDivergence.trades++;
+      hiddenDivergenceBlockedUntilIndex = trade.exitIndex;
     }
+
+    // Existing strategy portfolio stays unchanged.
+    if (i <= blockedUntilIndex) continue;
+    if (Object.hasOwn(regimeCounts, regime.state)) regimeCounts[regime.state]++;
+    for (const reason of regime.reasons || []) diagnostics.waitReasons[reason] = (diagnostics.waitReasons[reason] || 0) + 1;
 
     if (regime.blockSignals === true || !regime.actionable || !regime.direction) {
       continue;
@@ -364,6 +388,16 @@ export function runHistoricalBacktest({
     },
     config: cfg,
     summary: summarizeTrades(trades, cfg.initialCapital),
+    hiddenDivergence: {
+      enabled: scalpingConfig.hiddenDivergenceEnabled !== false,
+      summary: summarizeTrades(hiddenDivergenceTrades, cfg.initialCapital),
+      byDirection: {
+        LONG: summarizeTrades(hiddenDivergenceTrades.filter(t => t.direction === "LONG"), cfg.initialCapital),
+        SHORT: summarizeTrades(hiddenDivergenceTrades.filter(t => t.direction === "SHORT"), cfg.initialCapital)
+      },
+      diagnostics: hiddenDivergenceDiagnostics,
+      trades: hiddenDivergenceTrades
+    },
     byRegime: {
       TREND: trades.filter(trade => trade.regime === "TREND").length,
       REVERSAL: trades.filter(trade => trade.regime === "REVERSAL").length
