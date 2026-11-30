@@ -100,14 +100,18 @@
           <p class="eyebrow">ТОРГОВАЯ ЛОГИКА</p>
           <h2 id="strategy-title">Параметры скальпинга</h2>
         </div>
-        <span class="count-pill">Volume + RSI / BOS</span>
+        <span class="count-pill">Volume + RSI / скрытая дивергенция / BOS</span>
       </div>
-      <p class="section-copy">Эти настройки применяются ко всем включённым парам и таймфреймам. Основная логика остаётся Volume + RSI из первой версии.</p>
+      <p class="section-copy">Эти настройки применяются ко всем включённым парам и таймфреймам. Скрытая дивергенция работает отдельно как модель продолжения подтверждённого тренда; существующие RSI-сигналы не заменяются.</p>
 
       <div class="settings-grid">
         <label class="setting-toggle">
-          <span><strong>Volume + RSI</strong><small>Основной скальпинг-триггер</small></span>
+          <span><strong>Volume + RSI</strong><small>Существующий основной скальпинг-триггер</small></span>
           <input id="volume-rsi-enabled" type="checkbox" checked>
+        </label>
+        <label class="setting-toggle">
+          <span><strong>Скрытая дивергенция</strong><small>Отдельная модель продолжения тренда; только после подтверждения swing и режима TREND</small></span>
+          <input id="hidden-divergence-enabled" type="checkbox" checked>
         </label>
         <label class="setting-toggle">
           <span><strong>BOS</strong><small>Определение пробоя структуры</small></span>
@@ -168,8 +172,13 @@
           <span>Радиус группировки RSI, ATR</span>
           <input id="rsi-cluster-atr" type="number" min="0.25" max="3" step="0.05" value="1" required>
         </label>
+        <label class="field">
+          <span>Минимальная разница RSI для дивергенции</span>
+          <input id="hidden-divergence-min-rsi" type="number" min="0" max="25" step="0.5" value="2" required>
+        </label>
       </div>
-      <p class="hint">Периоды и пороги ограничены допустимыми сервером диапазонами. RSI перепроданности должен быть ниже RSI перекупленности.</p>
+      <p class="hint">Скрытая бычья дивергенция: цена формирует более высокий минимум, RSI — более низкий. Медвежья: цена формирует более низкий максимум, RSI — более высокий. Сигнал появляется после закрытия свечей, подтверждающих pivot. Модель не работает во флете и разворотном режиме.</p>
+      <p class="hint">Периоды и пороги ограничены сервером. RSI перепроданности должен быть ниже RSI перекупленности.</p>
     </section>
 
 
