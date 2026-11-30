@@ -72,7 +72,7 @@
   </div>
 </div>
 <div id="toast" class="toast"></div>
-<script src="./signal-visibility.js?v=1"></script>
+<script src="./signal-visibility.js?v=2"></script>
 <script>
 const BASE="https://www.okx.com/api/v5/market/candles",TICKERS="https://www.okx.com/api/v5/market/tickers",INSTRUMENTS="https://www.okx.com/api/v5/public/instruments";const $=id=>document.getElementById(id);const CHART_SMA_KEY="okx_v2_chart_sma_settings";
 const DEFAULT_CHART_SMA=[
@@ -487,7 +487,7 @@ function draw(e){window.candles=candles;window.chartState=chartState;
     const tf=$("tf")?.value||"15m";
     let comboOnly=false;try{comboOnly=localStorage.getItem("okx_combo_mode_active")==="1"}catch(e){}
     const signalSettings=window.OKXSignalVisibility.readSettings(localStorage);
-    const visibleMarks=marks.filter(m=>m.pair===currentPair&&String(m.tf).toLowerCase()===String(tf).toLowerCase()&&["LONG","SHORT"].includes(m.direction)&&(!comboOnly||["combo","scalping","bos"].includes(m.kind)||["volume","rsi","sma","vpPoc","vpOther","bos"].some(source=>Number(m.situationSources&&m.situationSources[source])>0))).map(marker=>{const visibility=window.OKXSignalVisibility.forDisplay(marker,signalSettings);return visibility?{marker,visibility}:null;}).filter(Boolean).slice(-24);
+    const visibleMarks=marks.filter(m=>m.pair===currentPair&&String(m.tf).toLowerCase()===String(tf).toLowerCase()&&["LONG","SHORT"].includes(m.direction)&&(!comboOnly||["combo","scalping","bos","hidden-divergence-alert"].includes(m.kind)||["volume","rsi","sma","vpPoc","vpOther","bos","hidden-divergence-alert"].some(source=>Number(m.situationSources&&m.situationSources[source])>0))).map(marker=>{const visibility=window.OKXSignalVisibility.forDisplay(marker,signalSettings);return visibility?{marker,visibility}:null;}).filter(Boolean).slice(-24);
     const indexByTs=new Map(series.map((c,i)=>[Number(c.ts),i]));
     visibleMarks.forEach(({marker:m,visibility})=>{
       let gi=indexByTs.get(Number(m.ts));
@@ -866,7 +866,7 @@ addEventListener("okx-alert-marker",event=>{
   if(!marker||marker.pair!==currentPair||String(marker.tf).toLowerCase()!==String($("tf")?.value||"15m").toLowerCase())return;
   requestAnimationFrame(()=>{if(last)draw(last)});
 });setInterval(async()=>{let oldPair=currentPair;await loadMarkets();if(currentPair&&currentPair!==oldPair)refresh()},60000);// Cache cleanup is handled by service-worker activation; do not delete its active cache here.
-if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js?v=76",{updateViaCache:"none"}).then(r=>r.update()).catch(()=>{});addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;$("install").style.display="block"});$("install").onclick=async()=>{if(deferred){deferred.prompt();deferred=null;$("install").style.display="none"}};window.OKXSignalApp={getState:()=>({candles,liveCandle,last,currentPair,tf:$("tf")?.value||"",direction}),getMarkets:()=>activeMarkets(),fetchCandles:(pair,bar,limit=80)=>fetchC(pair,bar,limit)};renderJournal();(async()=>{await loadMarkets();if(currentPair)refresh()})();
+if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js?v=77",{updateViaCache:"none"}).then(r=>r.update()).catch(()=>{});addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferred=e;$("install").style.display="block"});$("install").onclick=async()=>{if(deferred){deferred.prompt();deferred=null;$("install").style.display="none"}};window.OKXSignalApp={getState:()=>({candles,liveCandle,last,currentPair,tf:$("tf")?.value||"",direction}),getMarkets:()=>activeMarkets(),fetchCandles:(pair,bar,limit=80)=>fetchC(pair,bar,limit)};renderJournal();(async()=>{await loadMarkets();if(currentPair)refresh()})();
 (function(){
   const baseDraw=draw;
   function drawVolumeProfile(){
@@ -944,7 +944,7 @@ if("serviceWorker"in navigator)navigator.serviceWorker.register("./sw.js?v=76",{
     draw(last);
   };
 })();
-</script><script src="./alerts.js?v=24"></script><script src="./telegram-test.js?v=1"></script><script src="./scalping-diagnostics.js?v=1"></script><script src="./scalping-trigger.js?v=10"></script><script src="./backtester.js?v=24"></script><script src="./papertrader.js?v=7"></script><script src="./indicators.js?v=1"></script><script src="./collapsible.js?v=4"></script>
+</script><script src="./alerts.js?v=25"></script><script src="./telegram-test.js?v=1"></script><script src="./scalping-diagnostics.js?v=1"></script><script src="./scalping-trigger.js?v=10"></script><script src="./backtester.js?v=24"></script><script src="./papertrader.js?v=7"></script><script src="./indicators.js?v=1"></script><script src="./collapsible.js?v=4"></script>
 <script src="./trend-context.js?v=1"></script>
 <script src="./chart-ema.js?v=1"></script>
 <script>

@@ -2,7 +2,7 @@
 (function(){
   "use strict";
   const KEY="okx_alerts_v1";
-  const defaults={volume:true,volumePeriod:20,volumeMult:2,rsi:true,rsiPeriod:14,rsiLow:30,rsiHigh:70,sma:true,smaPeriod:21,smaTolerance:0,vp:true,vpPeriod:60,vpRows:30,vpMode:"poc",comboEnabled:false,comboModeActive:false,comboComposition:"any",comboCount:2,comboWindow:1,vpRsiWindow:3,vpRsiAtrTolerance:0.35,vpRsiChopEnabled:false,chopEnabled:true,chopPeriod:14,chopThreshold:61.8,sound:true,volumeLevel:.65,cooldown:30,selectedPairs:[],alertTf:"15m"};
+  const defaults={volume:true,volumePeriod:20,volumeMult:2,rsi:true,rsiPeriod:14,rsiLow:30,rsiHigh:70,sma:true,smaPeriod:21,smaTolerance:0,vp:true,vpPeriod:60,vpRows:30,vpMode:"poc",hiddenDivergenceEnabled:true,hiddenDivergenceSwingLength:3,hiddenDivergenceMinRsiDelta:2,comboEnabled:false,comboModeActive:false,comboComposition:"any",comboCount:2,comboWindow:1,vpRsiWindow:3,vpRsiAtrTolerance:0.35,vpRsiChopEnabled:false,chopEnabled:true,chopPeriod:14,chopThreshold:61.8,sound:true,volumeLevel:.65,cooldown:30,selectedPairs:[],alertTf:"15m"};
   let cfg=Object.assign({},defaults,(()=>{try{return JSON.parse(localStorage.getItem(KEY)||"{}")}catch{return{}}})());
   if(!Number.isFinite(Number(cfg.smaTolerance))||Number(cfg.smaTolerance)===.15)cfg.smaTolerance=0;
   cfg.vpPeriod=Math.max(20,Math.min(300,Math.round(Number(cfg.vpPeriod)||60)));cfg.vpRows=Math.max(10,Math.min(60,Math.round(Number(cfg.vpRows)||30)));if(!["poc","va","all"].includes(cfg.vpMode))cfg.vpMode="poc";
@@ -10,6 +10,9 @@
   cfg.vpRsiWindow=Math.max(1,Math.min(5,Math.round(Number(cfg.vpRsiWindow)||3)));
   cfg.vpRsiAtrTolerance=Math.max(0.1,Math.min(2,Number(cfg.vpRsiAtrTolerance)||0.35));
   cfg.vpRsiChopEnabled=!!cfg.vpRsiChopEnabled;
+  cfg.hiddenDivergenceEnabled=cfg.hiddenDivergenceEnabled!==false;
+  cfg.hiddenDivergenceSwingLength=Math.max(1,Math.min(20,Math.round(Number(cfg.hiddenDivergenceSwingLength)||3)));
+  cfg.hiddenDivergenceMinRsiDelta=Math.max(0,Math.min(25,Number.isFinite(Number(cfg.hiddenDivergenceMinRsiDelta))?Number(cfg.hiddenDivergenceMinRsiDelta):2));
   if(Number(cfg.comboCount)===4){cfg.volume=cfg.rsi=cfg.sma=cfg.vp=true;cfg.comboEnabled=true;cfg.comboWindow=1;}
   let audioCtx=null,lastClosedTs=0,lastPair="",lastTf="",lastTouch=false,lastAlertAt={},pairState={},pollBusy=false,comboSignals=[],comboLastAt={},comboFilterLastAt={},currentComboCandles=[],vpRsiStates={};
   const $=id=>document.getElementById(id);
@@ -45,6 +48,8 @@
       if(kind==="vp"){play(620,0,.24,"sawtooth",level*.8);play(920,.29,.34,"sawtooth",level);return}
       // Combo: three quick notes, distinct from single-indicator alerts.
       if(kind==="combo"){play(880,0,.20,"triangle",level);play(660,.24,.20,"triangle",level*.85);play(1040,.48,.36,"triangle",level);return}
+      // Hidden divergence: a warm three-note alert, distinct from the existing indicators.
+      if(kind==="hidden-divergence-alert"){play(440,0,.24,"sine",level*.85);play(660,.28,.24,"sine",level);play(880,.56,.42,"sine",level);return}
       // Test fallback.
       play(660,0,.40,"triangle");
     };
@@ -88,6 +93,57 @@
     }
     return sum/n;
   }
+  function hiddenDivergenceRsiSeries(bars,period){
+    const n=Math.max(2,Math.round(Number(period)||14));
+    const data=Array.isArray(bars)?bars:[];
+    return data.map((_,index)=>rsi(data.slice(0,index+1),n));
+  }
+  function confirmedSwingPivots(bars,length,type){
+    const field=type==="high"?"h":"l",pivots=[],lastCandidate=bars.length-1-length;
+    for(let i=length;i<=lastCandidate;i++){
+      const price=Number(bars[i]&&bars[i][field]);
+      if(!Number.isFinite(price))continue;
+      let isPivot=true;
+      for(let j=i-length;j<=i+length;j++){
+        if(j===i)continue;
+        const other=Number(bars[j]&&bars[j][field]);
+        if(!Number.isFinite(other)||(type==="high"?other>=price:other<=price)){isPivot=false;break;}
+      }
+      if(isPivot)pivots.push({price,ts:Number(bars[i].ts),index:i});
+    }
+    return pivots;
+  }
+  // Returns a signal only when the second pivot is the newest fully confirmed swing.
+  function detectHiddenDivergence(bars,rsiValues,swingLength,minRsiDelta){
+    const swing=Math.max(1,Math.min(20,Math.round(Number(swingLength)||3)));
+    const minimumDelta=Math.max(0,Math.min(25,Number.isFinite(Number(minRsiDelta))?Number(minRsiDelta):2));
+    if(!Array.isArray(bars)||!Array.isArray(rsiValues)||bars.length<swing*2+3||rsiValues.length!==bars.length)return null;
+    const latestCandidateIndex=bars.length-1-swing;
+    const lows=confirmedSwingPivots(bars,swing,"low"),highs=confirmedSwingPivots(bars,swing,"high");
+    let bullish=null,bearish=null;
+    if(lows.length>=2){
+      const previous=lows[lows.length-2],current=lows[lows.length-1];
+      const previousRaw=rsiValues[previous.index],currentRaw=rsiValues[current.index];
+      const previousRsi=Number(previousRaw),currentRsi=Number(currentRaw);
+      const rsiDelta=previousRsi-currentRsi;
+      if(current.index===latestCandidateIndex&&current.price>previous.price&&previousRaw!=null&&currentRaw!=null&&
+        Number.isFinite(previousRsi)&&Number.isFinite(currentRsi)&&rsiDelta>0&&rsiDelta>=minimumDelta){
+        bullish={type:"HIDDEN_BULLISH",direction:"LONG",previousPivot:previous,currentPivot:current,previousRsi,currentRsi,rsiDelta};
+      }
+    }
+    if(highs.length>=2){
+      const previous=highs[highs.length-2],current=highs[highs.length-1];
+      const previousRaw=rsiValues[previous.index],currentRaw=rsiValues[current.index];
+      const previousRsi=Number(previousRaw),currentRsi=Number(currentRaw);
+      const rsiDelta=currentRsi-previousRsi;
+      if(current.index===latestCandidateIndex&&current.price<previous.price&&previousRaw!=null&&currentRaw!=null&&
+        Number.isFinite(previousRsi)&&Number.isFinite(currentRsi)&&rsiDelta>0&&rsiDelta>=minimumDelta){
+        bearish={type:"HIDDEN_BEARISH",direction:"SHORT",previousPivot:previous,currentPivot:current,previousRsi,currentRsi,rsiDelta};
+      }
+    }
+    if(bullish&&bearish)return null;
+    return bullish||bearish;
+  }
   function volumeProfileLevels(bars,rowCount){
     const data=(Array.isArray(bars)?bars:[]).filter(x=>x&&Number.isFinite(Number(x.h))&&Number.isFinite(Number(x.l))&&Number.isFinite(Number(x.c)));
     if(data.length<3)return null;
@@ -121,15 +177,15 @@
   function saveAlertLog(){try{localStorage.setItem(ALERT_LOG_KEY,JSON.stringify(alertLogEntries.slice(-ALERT_LOG_LIMIT)))}catch(e){}}
   function renderAlertLog(){
     const box=$("alertsLog");if(!box)return;
-    const visibleEntries=cfg.comboModeActive?alertLogEntries.filter(entry=>entry.kind==="combo"||(entry.kind==="other"&&String(entry.text||"").includes("COMBO заблокирован фильтром флета"))):alertLogEntries;
+    const visibleEntries=cfg.comboModeActive?alertLogEntries.filter(entry=>entry.kind==="combo"||entry.kind==="hidden-divergence-alert"||(entry.kind==="other"&&String(entry.text||"").includes("COMBO заблокирован фильтром флета"))):alertLogEntries;
     box.innerHTML=visibleEntries.slice().reverse().map(entry=>{
-      const kind=["volume","rsi","sma","vp","combo"].includes(entry.kind)?entry.kind:"other";
+      const kind=["volume","rsi","sma","vp","combo","hidden-divergence-alert"].includes(entry.kind)?entry.kind:"other";
       const stamp=new Date(Number(entry.ts)).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
       return '<div class="alertlogrow"><span class="alertdot '+kind+'"></span><span title="'+esc(stamp)+'">'+esc(stamp)+'</span><b title="'+esc(entry.text)+'">'+esc(entry.text)+'</b></div>';
     }).join("");
   }
   function log(kind,text){
-    const ts=Date.now(),cleanKind=["volume","rsi","sma","vp","combo"].includes(kind)?kind:"other";
+    const ts=Date.now(),cleanKind=["volume","rsi","sma","vp","combo","hidden-divergence-alert"].includes(kind)?kind:"other";
     alertLogEntries.push({ts,kind:cleanKind,text:String(text??"")});
     const cutoff=ts-ALERT_RETENTION_MS;
     alertLogEntries=alertLogEntries.filter(e=>Number(e.ts)>=cutoff).slice(-ALERT_LOG_LIMIT);
@@ -140,8 +196,8 @@
   const MARKER_TF_MS={"1m":60000,"5m":300000,"15m":900000,"30m":1800000,"1h":3600000,"4h":14400000,"1d":86400000};
   // A situation is local to one pair, timeframe, direction and ATR-sized price zone.
   const SITUATION_MAX_GAP_BARS=8;
-  const SITUATION_SOURCES=["volume","rsi","sma","vpPoc","vpOther","bos","combo","scalping"];
-  const SITUATION_SOURCE_LABELS={volume:"Volume",rsi:"RSI",sma:"SMA21",vpPoc:"VP POC",vpOther:"VP",bos:"BOS",combo:"COMBO",scalping:"Scalping"};
+  const SITUATION_SOURCES=["volume","rsi","sma","vpPoc","vpOther","bos","combo","scalping","hidden-divergence-alert"];
+  const SITUATION_SOURCE_LABELS={volume:"Volume",rsi:"RSI",sma:"SMA21",vpPoc:"VP POC",vpOther:"VP",bos:"BOS",combo:"COMBO",scalping:"Scalping","hidden-divergence-alert":"Скрытая дивергенция · Alerts"};
   function normalizeMarkerTf(tf){return String(tf||"15m").toLowerCase()}
   function markerSource(meta){
     const kind=String(meta&&meta.kind||"").toLowerCase();
@@ -314,7 +370,7 @@
   window.OKXSignalMarkers=Object.assign({},window.OKXSignalMarkers||{},{add:recordAlertMarker});
   // Deterministic test seam: enabled only by the Node test harness, never in the app.
   if(window.__OKX_ALERTS_TEST__){
-    window.__OKXAlertsTest={add:recordAlertMarker,clear:()=>localStorage.removeItem(MARKER_KEY),read:()=>JSON.parse(localStorage.getItem(MARKER_KEY)||"[]")};
+    window.__OKXAlertsTest={add:recordAlertMarker,clear:()=>localStorage.removeItem(MARKER_KEY),read:()=>JSON.parse(localStorage.getItem(MARKER_KEY)||"[]"),rsiSeries:hiddenDivergenceRsiSeries,detectHiddenDivergence,config:()=>Object.assign({},cfg)};
     return;
   }
   const COMBO_SOURCES=["volume","rsi","sma","vp"];
@@ -493,6 +549,23 @@
           if(prev<=cfg.rsiHigh&&rv>cfg.rsiHigh)fire("rsi","📈 RSI OVERBOUGHT SHORT • выше "+cfg.rsiHigh+" → "+rv.toFixed(1)+" • "+pair+" • "+tf,"rsi-high:"+pair+":"+tf,{pair,tf,ts:closed.ts,price:Number(closed.c),direction:"SHORT",label:"RSI"});
         }
       }
+      if(cfg.hiddenDivergenceEnabled){
+        const values=hiddenDivergenceRsiSeries(hist,cfg.rsiPeriod);
+        const divergence=detectHiddenDivergence(hist,values,cfg.hiddenDivergenceSwingLength,cfg.hiddenDivergenceMinRsiDelta);
+        if(divergence){
+          const isLong=divergence.direction==="LONG";
+          const label=isLong?"HIDDEN BULLISH DIVERGENCE":"HIDDEN BEARISH DIVERGENCE";
+          const fmtPrice=value=>Number(value).toFixed(8).replace(/\.?0+$/,"");
+          const message=(isLong?"🟢 LONG":"🔴 SHORT")+" • "+label+
+            " • цена "+fmtPrice(divergence.previousPivot.price)+" → "+fmtPrice(divergence.currentPivot.price)+
+            " • RSI "+divergence.previousRsi.toFixed(1)+" → "+divergence.currentRsi.toFixed(1)+
+            " (Δ "+divergence.rsiDelta.toFixed(1)+") • "+pair+" • "+tf;
+          const close=Number(closed.c)||0;
+          const zoneRadius=Math.max((atr(hist,14)||0)*1.25,Math.abs(close)*.00025);
+          const alertKey=["hidden-divergence-alert",pair,tf,divergence.direction,divergence.previousPivot.ts,divergence.currentPivot.ts].join(":");
+          fire("hidden-divergence-alert",message,alertKey,{pair,tf,ts:Number(closed.ts)||now(),price:close,entryPrice:close,zoneRadius,direction:divergence.direction,label,previousPivot:divergence.previousPivot,currentPivot:divergence.currentPivot});
+        }
+      }
       evaluateVpRsiCombo(hist,pair,tf,closed);
       if(cfg.comboEnabled&&Number(cfg.comboCount)===4&&cfg.sma){
         const comboSmaPeriod=Math.max(2,+cfg.smaPeriod||21),comboSma=sma(hist,comboSmaPeriod),comboSmaPrice=Number(closed.c)||0;
@@ -574,10 +647,11 @@
       '<div class="alerts-section"><label class="alerts-check"><input id="alertRsi" type="checkbox"><span>RSI</span></label><div class="alerts-grid"><label>Период<input id="alertRsiPeriod" type="number" min="2" value="'+cfg.rsiPeriod+'"></label><label>Зоны<input id="alertRsiLow" type="number" min="1" max="49" value="'+cfg.rsiLow+'"> / <input id="alertRsiHigh" type="number" min="51" max="99" value="'+cfg.rsiHigh+'"></label></div></div>'+
       '<div class="alerts-section"><label class="alerts-check"><input id="alertSma" type="checkbox"><span>SMA Touch</span></label><div class="alerts-grid"><label>Период<input id="alertSmaPeriod" type="number" min="2" value="'+cfg.smaPeriod+'"></label><label>Допуск %<input id="alertSmaTol" type="number" min="0" step=".05" value="'+cfg.smaTolerance+'"></label></div></div>'+
       '<div class="alerts-section"><label class="alerts-check"><input id="alertVP" type="checkbox"><span>Volume Profile</span></label><div class="alerts-grid"><label>История, свечей<input id="alertVPPeriod" type="number" min="20" max="300" value="'+cfg.vpPeriod+'"></label><label>Строк профиля<input id="alertVPRows" type="number" min="10" max="60" value="'+cfg.vpRows+'"></label><label>Сигнал<select id="alertVPMode"><option value="poc">Пересечение POC</option><option value="va">Пробой VAH / VAL</option><option value="all">Все уровни: POC, VAH, VAL</option></select></label></div><div class="alerts-note">Проверка только после закрытия свечи. Профиль рассчитывается по предшествующим свечам.</div></div>'+
+      '<div class="alerts-section"><label class="alerts-check"><input id="alertHiddenDivergence" type="checkbox"><span>🔀 Скрытая дивергенция</span></label><div class="alerts-grid"><label>Длина swing<input id="alertHiddenDivergenceSwing" type="number" min="1" max="20" value="'+cfg.hiddenDivergenceSwingLength+'"></label><label>Мин. разница RSI<input id="alertHiddenDivergenceDelta" type="number" min="0" max="25" step=".5" value="'+cfg.hiddenDivergenceMinRsiDelta+'"></label></div><div class="alerts-note">LONG: цена — более высокий минимум, RSI — более низкий. SHORT: цена — более низкий максимум, RSI — более высокий. Сигнал только после закрытия свечей, подтверждающих второй swing. Работает независимо от RSI, Volume, COMBO и скальпинга.</div></div>'+
       '<div class="alerts-section"><label class="alerts-check"><input id="alertCombo" type="checkbox"><span>✨ Комбо-алерт</span></label><div class="alerts-grid"><label>Совпадение<select id="alertComboCount"><option value="2">2 из 4 индикаторов</option><option value="3">3 из 4 индикаторов</option><option value="4">Все 4 индикатора</option></select></label><label>Окно<select id="alertComboWindow"><option value="1">1 свеча</option><option value="2">2 свечи</option><option value="3">3 свечи</option></select></label></div><div class="alerts-note">Сигналы должны совпасть по паре, таймфрейму и окну. Volume подтверждает активность; направление LONG/SHORT задают RSI, SMA и/или Volume Profile. Направления сработавших RSI, SMA и VP должны совпадать. Можно выбрать 2, 3 или все 4 источника: Volume, RSI, SMA и Volume Profile. Для COMBO 4/4 все четыре сигнала обязаны относиться к одной и той же закрытой свече; сигналы с разных свечей не складываются. Самостоятельные алерты всех четырёх источников работают отдельно.</div><button type="button" id="comboModeToggle" class="primary" style="width:100%;margin-top:8px">✨ Включить режим COMBO</button><div id="comboModeStatus" class="alerts-note" style="margin-top:6px">Обычные алерты работают независимо.</div></div>'+
       '<div class="alerts-section"><b>Состав COMBO</b><label>Режим<select id="alertComboComposition"><option value="any">Общий режим: выбранное число из 4</option><option value="vpRsi">VP + RSI · гибкий</option></select></label><div class="alerts-grid"><label>Окно VP + RSI, свечей<input id="alertVpRsiWindow" type="number" min="1" max="5" step="1" value="'+cfg.vpRsiWindow+'"></label><label>Допуск к уровню VP, ATR<input id="alertVpRsiAtrTolerance" type="number" min=".1" max="2" step=".05" value="'+cfg.vpRsiAtrTolerance+'"></label></div><label class="alerts-check"><input id="alertVpRsiChop" type="checkbox">Фильтр CHOP для VP + RSI (по умолчанию выключен)</label><div id="alertVpRsiDiagnostic" class="alerts-note" role="status">VP + RSI: гибкий режим ожидает настройки.</div></div>'+
       '<div class="alerts-section"><label class="alerts-check"><input id="alertChopFilter" type="checkbox"><span>Фильтр флета CHOP для COMBO</span></label><div class="alerts-grid"><label>Период<input id="alertChopPeriod" type="number" min="5" max="50" step="1" value="'+cfg.chopPeriod+'"></label><label>Блокировать при CHOP ≥<input id="alertChopThreshold" type="number" min="20" max="100" step=".1" value="'+cfg.chopThreshold+'"></label></div><div class="alerts-note">Блокирует только COMBO при высоком CHOP. Отдельные индикаторные сигналы остаются доступными. Работает и на 1m: выбери 1m в таймфрейме оповещений.</div></div>'+
-      '<div class="alerts-section"><div class="alerts-grid"><label>Громкость<input id="alertVolumeLevel" type="range" min="0" max="1" step=".05" value="'+cfg.volumeLevel+'"></label><label>Антиспам, сек<input id="alertCooldown" type="number" min="1" value="'+cfg.cooldown+'"></label></div><div class="alerts-actions"><button id="alertsSound" class="primary">🔊 Включить звук</button></div><div class="alerts-sound-tests"><button id="testVolume">⚡ Volume</button><button id="testRsi">📈 RSI</button><button id="testSma">〽️ SMA</button><button id="testVP">▥ VP</button><button id="testCombo">✨ Combo</button><button id="testAll">▶ Все сигналы</button></div><div class="alerts-note">Нажми кнопки, чтобы сравнить реальные звуки каждого сигнала.</div></div>'+
+      '<div class="alerts-section"><div class="alerts-grid"><label>Громкость<input id="alertVolumeLevel" type="range" min="0" max="1" step=".05" value="'+cfg.volumeLevel+'"></label><label>Антиспам, сек<input id="alertCooldown" type="number" min="1" value="'+cfg.cooldown+'"></label></div><div class="alerts-actions"><button id="alertsSound" class="primary">🔊 Включить звук</button></div><div class="alerts-sound-tests"><button id="testVolume">⚡ Volume</button><button id="testRsi">📈 RSI</button><button id="testSma">〽️ SMA</button><button id="testVP">▥ VP</button><button id="testCombo">✨ Combo</button><button id="testDivergence">🔀 Дивергенция</button><button id="testAll">▶ Все сигналы</button></div><div class="alerts-note">Нажми кнопки, чтобы сравнить реальные звуки каждого сигнала.</div></div>'+
       '<div class="alerts-stats"><div><small>Price</small><b id="alertsPriceValue">—</b></div><div><small>SMA</small><b id="alertsSmaValue">—</b></div><div><small>RSI</small><b id="alertsRsiValue">—</b></div></div>'+
       '<div id="alertsLast" class="alerts-last">Ожидание сигнала…</div><div class="alerts-log-head"><b>📚 Журнал алертов · хранение 7 дней</b><button type="button" id="clearAlertsLog">Очистить</button></div><div id="alertsLog" class="alerts-log"></div>';
     target.appendChild(p);
@@ -597,6 +671,11 @@
     }
     ["alertVolume","alertRsi","alertSma"].forEach((id,i)=>{const el=$(id);el.checked=[cfg.volume,cfg.rsi,cfg.sma][i];el.onchange=()=>{if(cfg.comboCount===4&&!el.checked){el.checked=true;log("combo","Для COMBO 4/4 нельзя отключить один из четырёх индикаторов.");return;}if(i===0)cfg.volume=el.checked;if(i===1)cfg.rsi=el.checked;if(i===2)cfg.sma=el.checked;save()}});
     $("alertVP").checked=!!cfg.vp;$("alertVP").onchange=()=>{if(cfg.comboCount===4&&!$("alertVP").checked){$("alertVP").checked=true;log("combo","Для COMBO 4/4 нельзя отключить Volume Profile.");return;}cfg.vp=$("alertVP").checked;save()};$("alertVPMode").value=cfg.vpMode;
+    $("alertHiddenDivergence").checked=!!cfg.hiddenDivergenceEnabled;
+    $("alertHiddenDivergence").onchange=()=>{cfg.hiddenDivergenceEnabled=$("alertHiddenDivergence").checked;save()};
+    const bindHiddenDivergence=(id,key,parse)=>{const el=$(id);el.onchange=()=>{cfg[key]=parse(el.value);pairState={};save()}};
+    bindHiddenDivergence("alertHiddenDivergenceSwing","hiddenDivergenceSwingLength",v=>Math.max(1,Math.min(20,Math.round(+v||3))));
+    bindHiddenDivergence("alertHiddenDivergenceDelta","hiddenDivergenceMinRsiDelta",v=>Math.max(0,Math.min(25,Number.isFinite(+v)?+v:2)));
     $("alertCombo").checked=!!cfg.comboEnabled;
     $("alertCombo").onchange=()=>{cfg.comboEnabled=$("alertCombo").checked;comboSignals=[];comboLastAt={};vpRsiStates={};save()};
     function renderComboComposition(){
@@ -629,7 +708,7 @@
       comboModeButton.textContent=cfg.comboModeActive?"■ Выключить режим COMBO":"✨ Включить режим COMBO";
       comboModeButton.classList.toggle("primary",!!cfg.comboModeActive);
       comboModeButton.style.borderColor=cfg.comboModeActive?"#4b3b68":"";
-      comboModeStatus.textContent=cfg.comboModeActive?"COMBO ACTIVE — на графике и в журнале только сигналы выбранного комбо; отдельные алерты и звуки подавлены.":"COMBO OFF — Volume, RSI, SMA и Volume Profile работают независимо.";
+      comboModeStatus.textContent=cfg.comboModeActive?"COMBO ACTIVE — отдельные Volume, RSI, SMA и VP подавлены; BOS, скальпинг и скрытая дивергенция остаются самостоятельными.":"COMBO OFF — Volume, RSI, SMA, Volume Profile и скрытая дивергенция работают независимо.";
     }
     if(cfg.comboModeActive){cfg.comboEnabled=true;$("alertCombo").checked=true;}
     comboModeButton.onclick=()=>{
@@ -649,11 +728,11 @@
     const bind=(id,key,parse)=>{const el=$(id);el.onchange=()=>{cfg[key]=parse(el.value);comboSignals=[];comboLastAt={};vpRsiStates={};save()}};
     bind("alertVolPeriod","volumePeriod",v=>Math.max(2,+v||20));bind("alertVolMult","volumeMult",v=>Math.max(1,+v||2));bind("alertRsiPeriod","rsiPeriod",v=>Math.max(2,+v||14));bind("alertRsiLow","rsiLow",v=>Math.min(49,Math.max(1,+v||30)));bind("alertRsiHigh","rsiHigh",v=>Math.min(99,Math.max(51,+v||70)));bind("alertSmaPeriod","smaPeriod",v=>Math.max(2,+v||21));bind("alertSmaTol","smaTolerance",v=>Math.max(0,+v||0));bind("alertVPPeriod","vpPeriod",v=>Math.max(20,Math.min(300,+v||60)));bind("alertVPRows","vpRows",v=>Math.max(10,Math.min(60,+v||30)));bind("alertVPMode","vpMode",v=>["poc","va","all"].includes(v)?v:"poc");bind("alertVpRsiWindow","vpRsiWindow",v=>Math.max(1,Math.min(5,Math.round(+v||3))));bind("alertVpRsiAtrTolerance","vpRsiAtrTolerance",v=>Math.max(.1,Math.min(2,+v||.35)));$("alertComboCount").onchange=()=>{cfg.comboCount=Math.max(2,Math.min(4,+$("alertComboCount").value||2));if(cfg.comboCount!==4)$("alertComboWindow").disabled=false;if(cfg.comboCount===4){cfg.volume=cfg.rsi=cfg.sma=cfg.vp=true;cfg.comboEnabled=true;$("alertVolume").checked=$("alertRsi").checked=$("alertSma").checked=$("alertVP").checked=true;$("alertCombo").checked=true;cfg.comboWindow=1;$("alertComboWindow").value="1";$("alertComboWindow").disabled=true;}comboSignals=[];comboLastAt={};save();const badge=$("alertsLast");if(badge&&cfg.comboCount===4){badge.textContent="COMBO 4/4 включён: Volume + RSI + SMA + Volume Profile на одной закрытой свече";badge.className="alerts-last combo";}};bind("alertComboWindow","comboWindow",v=>cfg.comboCount===4?1:Math.max(1,Math.min(3,+v||1)));bind("alertChopPeriod","chopPeriod",v=>Math.max(5,Math.min(50,+v||14)));bind("alertChopThreshold","chopThreshold",v=>Math.max(20,Math.min(100,+v||61.8)));bind("alertVolumeLevel","volumeLevel",v=>Math.min(1,Math.max(0,+v||0)));bind("alertCooldown","cooldown",v=>Math.max(1,+v||30));
     $("alertsSound").onclick=async()=>{try{await ensureAudio();cfg.sound=true;save();tone("test");$("alertsSound").textContent="🔊 Звук включён";log("sma","Звук включён")}catch{$("alertsSound").textContent="⚠️ Звук недоступен"}};
-    const testSound=async(kind,label)=>{try{await ensureAudio();cfg.sound=true;save();tone(kind);log(kind,"Тест звука: "+label)}catch{}};    $("testVolume").onclick=()=>testSound("volume","Volume");    $("testRsi").onclick=()=>testSound("rsi","RSI");    $("testSma").onclick=()=>testSound("sma","SMA21");    $("testVP").onclick=()=>testSound("vp","Volume Profile");    $("testCombo").onclick=()=>testSound("combo","Combo");    $("testAll").onclick=async()=>{try{await ensureAudio();cfg.sound=true;save();tone("volume");setTimeout(()=>tone("rsi"),1100);setTimeout(()=>tone("sma"),2200);setTimeout(()=>tone("vp"),3300);log("vp","Тест звуков: Volume → RSI → SMA21 → Volume Profile")}catch{}};
+    const testSound=async(kind,label)=>{try{await ensureAudio();cfg.sound=true;save();tone(kind);log(kind,"Тест звука: "+label)}catch{}};    $("testVolume").onclick=()=>testSound("volume","Volume");    $("testRsi").onclick=()=>testSound("rsi","RSI");    $("testSma").onclick=()=>testSound("sma","SMA21");    $("testVP").onclick=()=>testSound("vp","Volume Profile");    $("testCombo").onclick=()=>testSound("combo","Combo");    $("testDivergence").onclick=()=>testSound("hidden-divergence-alert","Скрытая дивергенция");    $("testAll").onclick=async()=>{try{await ensureAudio();cfg.sound=true;save();tone("volume");setTimeout(()=>tone("rsi"),1100);setTimeout(()=>tone("sma"),2200);setTimeout(()=>tone("vp"),3300);setTimeout(()=>tone("hidden-divergence-alert"),4400);log("vp","Тест звуков: Volume → RSI → SMA21 → VP → скрытая дивергенция")}catch{}};
   }
   function injectCss(){
     if(document.getElementById("alertsCss"))return;
-    const st=document.createElement("style");st.id="alertsCss";st.textContent='#chartAlertsLayout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;align-items:start}.alerts-tf{width:100%;margin-top:6px;padding:8px}.alerts-note{color:var(--m);font-size:10px;line-height:1.35;margin:-2px 0 9px}.alerts-section{padding:8px 0;border-top:1px solid #1a2530}.alerts-check{display:flex;gap:7px;align-items:center;font-weight:700;font-size:12px}.alerts-check input{width:auto}.alerts-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}.alerts-grid label{color:var(--m);font-size:10px}.alerts-grid input{width:100%;margin-top:3px;padding:7px}.alerts-grid select{width:100%;margin-top:3px;padding:7px}.alerts-grid input[type=range]{padding:0}.alerts-pair-actions{display:flex;gap:6px;margin:7px 0}.alerts-pair-actions button{flex:1;padding:6px;font-size:10px}.alerts-pairs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;max-height:150px;overflow:auto;padding:2px 0}.alert-pair{display:flex;gap:4px;align-items:center;background:#101823;border:1px solid #17212d;border-radius:6px;padding:5px;font-size:9px}.alert-pair input{width:auto}.alerts-actions{display:flex;gap:7px;margin-top:8px}.alerts-actions button{flex:1;padding:8px;font-size:11px}.alerts-sound-tests{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:7px}.alerts-sound-tests button{padding:7px 4px;font-size:10px}.alerts-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.alerts-stats>div{background:var(--p2);border:1px solid #17212d;border-radius:8px;padding:7px}.alerts-stats small{display:block;color:var(--m);font-size:9px}.alerts-stats b{display:block;margin-top:2px;font-size:11px}.alerts-last{margin-top:8px;padding:8px;border-radius:8px;background:#111923;color:var(--m);font-size:10px}.alerts-last.volume{color:var(--y);border:1px solid #4b3e15}.alerts-last.rsi{color:#55a8ff;border:1px solid #25496c}.alerts-last.sma{color:var(--g);border:1px solid #205f45}.alerts-last.combo{color:#c5a3ff;border:1px solid #4b3b68}.alerts-log{margin-top:6px;max-height:280px;overflow:auto}.alerts-log-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;color:var(--m);font-size:10px}.alerts-log-head button{padding:5px 8px;font-size:10px;color:var(--m)}.alertlogrow{display:grid;grid-template-columns:8px 100px minmax(0,1fr);gap:6px;align-items:start;padding:5px 0;border-bottom:1px solid #17212d;font-size:9px}.alertlogrow b{font-size:9px;overflow-wrap:anywhere;white-space:normal}.alertdot{width:7px;height:7px;border-radius:50%;background:#8290a0}.alertdot.volume{background:#ffd166}.alertdot.rsi{background:#55a8ff}.alertdot.sma{background:#27e58a}.alertdot.vp{background:#ff9f43}.alertdot.combo{background:#c5a3ff}@media(max-width:900px){#chartAlertsLayout{grid-template-columns:1fr}.alerts-grid{grid-template-columns:1fr 1fr}}';
+    const st=document.createElement("style");st.id="alertsCss";st.textContent='#chartAlertsLayout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:12px;align-items:start}.alerts-tf{width:100%;margin-top:6px;padding:8px}.alerts-note{color:var(--m);font-size:10px;line-height:1.35;margin:-2px 0 9px}.alerts-section{padding:8px 0;border-top:1px solid #1a2530}.alerts-check{display:flex;gap:7px;align-items:center;font-weight:700;font-size:12px}.alerts-check input{width:auto}.alerts-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:7px}.alerts-grid label{color:var(--m);font-size:10px}.alerts-grid input{width:100%;margin-top:3px;padding:7px}.alerts-grid select{width:100%;margin-top:3px;padding:7px}.alerts-grid input[type=range]{padding:0}.alerts-pair-actions{display:flex;gap:6px;margin:7px 0}.alerts-pair-actions button{flex:1;padding:6px;font-size:10px}.alerts-pairs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;max-height:150px;overflow:auto;padding:2px 0}.alert-pair{display:flex;gap:4px;align-items:center;background:#101823;border:1px solid #17212d;border-radius:6px;padding:5px;font-size:9px}.alert-pair input{width:auto}.alerts-actions{display:flex;gap:7px;margin-top:8px}.alerts-actions button{flex:1;padding:8px;font-size:11px}.alerts-sound-tests{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:7px}.alerts-sound-tests button{padding:7px 4px;font-size:10px}.alerts-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.alerts-stats>div{background:var(--p2);border:1px solid #17212d;border-radius:8px;padding:7px}.alerts-stats small{display:block;color:var(--m);font-size:9px}.alerts-stats b{display:block;margin-top:2px;font-size:11px}.alerts-last{margin-top:8px;padding:8px;border-radius:8px;background:#111923;color:var(--m);font-size:10px}.alerts-last.volume{color:var(--y);border:1px solid #4b3e15}.alerts-last.rsi{color:#55a8ff;border:1px solid #25496c}.alerts-last.sma{color:var(--g);border:1px solid #205f45}.alerts-last.combo{color:#c5a3ff;border:1px solid #4b3b68}.alerts-log{margin-top:6px;max-height:280px;overflow:auto}.alerts-log-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;color:var(--m);font-size:10px}.alerts-log-head button{padding:5px 8px;font-size:10px;color:var(--m)}.alertlogrow{display:grid;grid-template-columns:8px 100px minmax(0,1fr);gap:6px;align-items:start;padding:5px 0;border-bottom:1px solid #17212d;font-size:9px}.alertlogrow b{font-size:9px;overflow-wrap:anywhere;white-space:normal}.alertdot{width:7px;height:7px;border-radius:50%;background:#8290a0}.alertdot.volume{background:#ffd166}.alertdot.rsi{background:#55a8ff}.alertdot.sma{background:#27e58a}.alertdot.vp{background:#ff9f43}.alertdot.combo{background:#c5a3ff}.alertdot.hidden-divergence-alert{background:#d6a6ff}@media(max-width:900px){#chartAlertsLayout{grid-template-columns:1fr}.alerts-grid{grid-template-columns:1fr 1fr}}';
     document.head.appendChild(st);
   }
   injectCss();build();
