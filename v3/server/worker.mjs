@@ -116,7 +116,7 @@ function normalizeLoadedState(loaded) {
 }
 
 function makeSignalKey(signal) {
-  return [signal.kind, signal.pair, signal.tf, signal.direction, signal.candleTs].join("|");
+  return [signal.kind, signal.pair, signal.tf, signal.direction, signal.candleTs, signal.label || ""].join("|");
 }
 
 async function flushNotificationOutbox(now = Date.now()) {
@@ -211,6 +211,7 @@ export async function runPollingCycle(options = {}) {
           result = evaluateScalpingBars(candles, pair, tf, {
             config: state.config.scalping,
             state: state.scalpingStates[key] || {},
+            marketRegime: { state: regime.state, direction: regime.direction },
             now: Date.now()
           });
           // The regime classifier is authoritative for direction: never allow
@@ -240,11 +241,11 @@ export async function runPollingCycle(options = {}) {
         const journalBySignal = new Map(
           state.signalJournal
             .filter(item => item?.kind === "scalping" && item.pair === pair && item.tf === tf)
-            .map(item => [Number(item.candleTs) + "|" + item.direction, item])
+            .map(item => [Number(item.candleTs) + "|" + item.direction + "|" + (item.label || ""), item])
         );
         for (const historyItem of result.state.history) {
           if (historyItem?.kind !== "scalping" || historyItem.pair !== pair || normalizeTimeframe(historyItem.tf) !== tf) continue;
-          const journalItem = journalBySignal.get(Number(historyItem.signalTs) + "|" + historyItem.direction);
+          const journalItem = journalBySignal.get(Number(historyItem.signalTs) + "|" + historyItem.direction + "|" + (historyItem.label || ""));
           if (!journalItem) continue;
           journalItem.mergedCount = Number(historyItem.mergedCount) || 0;
           journalItem.lastMergedTs = historyItem.lastMergedTs || null;
