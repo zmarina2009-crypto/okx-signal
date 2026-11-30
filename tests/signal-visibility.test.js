@@ -116,3 +116,38 @@ test("hidden divergence marker can be hidden independently", () => {
     }
   }), null);
 });
+
+test("reads standalone Alerts hidden divergence as enabled by default", () => {
+  const settings = readSettings(storage({
+    okx_alerts_v1: JSON.stringify({ volume: false, rsi: false, sma: false, vp: false, comboEnabled: false }),
+    okx_scalping_trigger_v1: JSON.stringify({ enabled: false, hiddenDivergenceEnabled: false })
+  }));
+  assert.equal(settings.alerts.hiddenDivergenceEnabled, true);
+  assert.equal(settings.scalping.hiddenDivergenceEnabled, false);
+});
+
+test("shows Alerts hidden divergence even when the scalping module is disabled", () => {
+  const settings = {
+    alerts: { ...allIndicatorsOff.alerts, hiddenDivergenceEnabled: true },
+    scalping: { enabled: false, volumeRsiEnabled: false, bosEnabled: false, bosAlerts: false, hiddenDivergenceEnabled: false }
+  };
+  assert.deepEqual(forDisplay({
+    kind: "hidden-divergence-alert",
+    label: "HIDDEN BULLISH DIVERGENCE",
+    direction: "LONG",
+    eventCount: 1
+  }, settings), {
+    sources: ["hidden-divergence-alert"],
+    label: "Скрытая дивергенция · Alerts",
+    eventCount: 1
+  });
+});
+
+test("hides Alerts hidden divergence using its own checkbox without changing scalping visibility", () => {
+  const settings = {
+    alerts: { ...allIndicatorsOff.alerts, hiddenDivergenceEnabled: false },
+    scalping: { enabled: true, volumeRsiEnabled: false, bosEnabled: false, bosAlerts: false, hiddenDivergenceEnabled: true }
+  };
+  assert.equal(forDisplay({ kind: "hidden-divergence-alert", eventCount: 1 }, settings), null);
+  assert.equal(forDisplay({ kind: "scalping", label: "HIDDEN-BULLISH-DIVERGENCE", eventCount: 1 }, settings).label, "Скрытая дивергенция");
+});
