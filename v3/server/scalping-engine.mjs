@@ -14,7 +14,9 @@ const DEFAULT_CONFIG = Object.freeze({
   shortEnabled: true,
   cooldownSeconds: 60,
   rsiClusterAtrMultiplier: 1,
-  groupSignals: true
+  groupSignals: true,
+  hiddenDivergenceEnabled: true,
+  hiddenDivergenceMinRsiDelta: 2
 });
 
 const HISTORY_LIMIT = 500;
@@ -57,6 +59,8 @@ export function normalizeConfig(input = {}) {
   cfg.longEnabled = cfg.longEnabled !== false;
   cfg.shortEnabled = cfg.shortEnabled !== false;
   cfg.groupSignals = cfg.groupSignals !== false;
+  cfg.hiddenDivergenceEnabled = cfg.hiddenDivergenceEnabled !== false;
+  cfg.hiddenDivergenceMinRsiDelta = clamp(cfg.hiddenDivergenceMinRsiDelta, 0, 25, DEFAULT_CONFIG.hiddenDivergenceMinRsiDelta);
   if (cfg.rsiOversold >= cfg.rsiOverbought) {
     throw new RangeError("RSI oversold must be below RSI overbought.");
   }
@@ -180,6 +184,54 @@ export function latestConfirmedPivot(bars, length, type) {
   return null;
 }
 
+function confirmedPivots(bars, length, type) {
+  const field = type === "high" ? "h" : "l";
+  const pivots = [];
+  const lastCandidate = bars.length - 1 - length;
+  for (let i = length; i <= lastCandidate; i++) {
+    const price = Number(bars[i]?.[field]);
+    if (!Number.isFinite(price)) continue;
+    let isPivot = true;
+    for (let j = i - length; j <= i + length; j++) {
+      if (j === i) continue;
+      const other = Number(bars[j]?.[field]);
+      if (!Number.isFinite(other) || (type === "high" ? other >= price : other <= price)) {
+        isPivot = false; break;
+      }
+    }
+    if (isPivot) pivots.push({ price, ts: Number(bars[i].ts), index: i });
+  }
+  return pivots;
+}
+
+export function detectHiddenDivergence(bars, rsiValues, swingLength = DEFAULT_CONFIG.swingLength, minRsiDelta = 2) {
+  const length = Math.round(clamp(swingLength, 1, 20, DEFAULT_CONFIG.swingLength));
+  const minimumDelta = clamp(minRsiDelta, 0, 25, DEFAULT_CONFIG.hiddenDivergenceMinRsiDelta);
+  if (!Array.isArray(bars) || !Array.isArray(rsiValues) || bars.length < length * 2 + 3) return null;
+  const latestCandidateIndex = bars.length - 1 - length;
+  const lows = confirmedPivots(bars, length, "low");
+  const highs = confirmedPivots(bars, length, "high");
+  let bullish = null, bearish = null;
+  if (lows.length >= 2) {
+    const previous = lows[lows.length - 2], current = lows[lows.length - 1];
+    const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
+    const rsiDelta = Number(previousRsi) - Number(currentRsi);
+    if (current.index === latestCandidateIndex && current.price > previous.price && Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+      bullish = { type: "HIDDEN_BULLISH", direction: "LONG", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
+    }
+  }
+  if (highs.length >= 2) {
+    const previous = highs[highs.length - 2], current = highs[highs.length - 1];
+    const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
+    const rsiDelta = Number(currentRsi) - Number(previousRsi);
+    if (current.index === latestCandidateIndex && current.price < previous.price && Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+      bearish = { type: "HIDDEN_BEARISH", direction: "SHORT", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
+    }
+  }
+  if (bullish && bearish) return null;
+  return bullish || bearish;
+}
+
 export function detectBos(bars, swingLength = DEFAULT_CONFIG.swingLength, enabled = true) {
   const length = Math.round(clamp(swingLength, 1, 20, DEFAULT_CONFIG.swingLength));
   if (!enabled || bars.length < length * 2 + 3) return null;
@@ -205,11 +257,11 @@ function appendHistory(state, item) {
   return item;
 }
 
-function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius, now }) {
+function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius, now, cooldownScope, details }) {
   if ((direction === "LONG" && !cfg.longEnabled) || (direction === "SHORT" && !cfg.shortEnabled)) return null;
   if (state.fired.includes(uniqueId)) return null;
 
-  const alertKey = [kind, pair, tf, direction].join("|");
+  const alertKey = [cooldownScope || kind, pair, tf, direction].join("|");
   const previous = Number(state.lastAlertAt[alertKey]) || 0;
   if (now - previous < cfg.cooldownSeconds * 1000) return null;
 
@@ -228,6 +280,7 @@ function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, pri
     signalTs: Number(candle.ts),
     detectedAt: now,
     price: Number(price),
+    ...(details ? { details } : {}),
     mergedCount: 0
   });
 
@@ -242,7 +295,8 @@ function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, pri
     candleTs: Number(candle.ts),
     detectedAt: now,
     price: Number(price),
-    zoneRadius: Number(zoneRadius) || null
+    zoneRadius: Number(zoneRadius) || null,
+    ...(details ? { details } : {})
   });
   return item;
 }
@@ -393,6 +447,29 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     });
   }
 
+  const marketRegime = options.marketRegime || {};
+  const hiddenDivergence = cfg.hiddenDivergenceEnabled && marketRegime.state === "TREND" &&
+    (marketRegime.direction === "LONG" || marketRegime.direction === "SHORT")
+      ? detectHiddenDivergence(bars, values, cfg.swingLength, cfg.hiddenDivergenceMinRsiDelta) : null;
+  if (hiddenDivergence && hiddenDivergence.direction === marketRegime.direction) {
+    const label = hiddenDivergence.type === "HIDDEN_BULLISH" ? "HIDDEN-BULLISH-DIVERGENCE" : "HIDDEN-BEARISH-DIVERGENCE";
+    const details = {
+      previousPivotTs: hiddenDivergence.previousPivot.ts, currentPivotTs: hiddenDivergence.currentPivot.ts,
+      previousPivotPrice: hiddenDivergence.previousPivot.price, currentPivotPrice: hiddenDivergence.currentPivot.price,
+      previousRsi: Number(hiddenDivergence.previousRsi.toFixed(2)), currentRsi: Number(hiddenDivergence.currentRsi.toFixed(2)),
+      rsiDelta: Number(hiddenDivergence.rsiDelta.toFixed(2))
+    };
+    const id = ["hidden-divergence", pair, tf, hiddenDivergence.direction, hiddenDivergence.previousPivot.ts, hiddenDivergence.currentPivot.ts].join("|");
+    const isLong = hiddenDivergence.direction === "LONG";
+    emitSignal({
+      state, events, cfg, kind: "scalping", pair, tf, candle, direction: hiddenDivergence.direction,
+      price: Number(candle.c), label,
+      message: (isLong ? "🟢 LONG • скрытая бычья дивергенция" : "🔴 SHORT • скрытая медвежья дивергенция") +
+        " • цена и RSI подтверждают продолжение тренда • " + pair + " • " + tf,
+      uniqueId: id, cooldownScope: "hidden-divergence", details, now
+    });
+  }
+
   const reversalDirections = new Set();
   if (cfg.volumeRsiEnabled && volumeSpike) {
     const candidates = [];
@@ -457,6 +534,6 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     state,
     processed: true,
     reason: "processed",
-    metrics: { volume, averageVolume: baseVolume, volumeMultiple: baseVolume > 0 ? volume / baseVolume : null, rsi: currentRsi, previousRsi, bos }
+    metrics: { volume, averageVolume: baseVolume, volumeMultiple: baseVolume > 0 ? volume / baseVolume : null, rsi: currentRsi, previousRsi, bos, hiddenDivergence }
   };
 }
