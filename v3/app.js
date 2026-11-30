@@ -30,7 +30,9 @@
     shortEnabled: true,
     cooldownSeconds: 60,
     rsiClusterAtrMultiplier: 1,
-    groupSignals: true
+    groupSignals: true,
+    hiddenDivergenceEnabled: true,
+    hiddenDivergenceMinRsiDelta: 2
   };
 
 
@@ -166,6 +168,17 @@
           : "—")),
         createElement("span", "", signal.label || signal.kind || "Сигнал")
       );
+      if (String(signal.label || "").startsWith("HIDDEN-") && signal.details) {
+        const d = signal.details;
+        const priceText = value => Number.isFinite(Number(value))
+          ? Number(value).toLocaleString("en-US", { maximumFractionDigits: 8 })
+          : "—";
+        const rsiText = value => Number.isFinite(Number(value)) ? Number(value).toFixed(2) : "—";
+        details.append(
+          createElement("span", "", "Pivot: " + priceText(d.previousPivotPrice) + " → " + priceText(d.currentPivotPrice)),
+          createElement("span", "", "RSI: " + rsiText(d.previousRsi) + " → " + rsiText(d.currentRsi))
+        );
+      }
 
       const message = createElement("p", "journal-message", signal.message || "Детали сигнала не указаны.");
       const status = createElement("div", "journal-status-row");
@@ -537,6 +550,7 @@
     $("monitor-enabled").checked = state.config.enabled === true;
 
     setChecked("volume-rsi-enabled", scalping.volumeRsiEnabled);
+    setChecked("hidden-divergence-enabled", scalping.hiddenDivergenceEnabled);
     setChecked("bos-enabled", scalping.bosEnabled);
     setChecked("bos-alerts", scalping.bosAlerts);
     setChecked("require-bos", scalping.requireBos && scalping.bosEnabled);
@@ -552,6 +566,7 @@
     setValue("swing-length", scalping.swingLength);
     setValue("cooldown-seconds", scalping.cooldownSeconds);
     setValue("rsi-cluster-atr", scalping.rsiClusterAtrMultiplier);
+    setValue("hidden-divergence-min-rsi", scalping.hiddenDivergenceMinRsiDelta);
 
 
     const regime = { ...MARKET_REGIME_DEFAULTS, ...(state.config.marketRegime || {}) };
@@ -695,6 +710,8 @@
     return {
       ...state.config.scalping,
       volumeRsiEnabled: $("volume-rsi-enabled").checked,
+      hiddenDivergenceEnabled: $("hidden-divergence-enabled").checked,
+      hiddenDivergenceMinRsiDelta: readNumber("hidden-divergence-min-rsi"),
       bosEnabled: $("bos-enabled").checked,
       bosAlerts: $("bos-alerts").checked,
       requireBos: $("require-bos").checked,
