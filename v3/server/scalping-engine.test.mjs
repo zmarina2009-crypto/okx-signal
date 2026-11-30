@@ -20,6 +20,12 @@ function candles(closes, volumes = []) {
     confirm: "1"
   }));
 }
+function pivotCandles(closes) {
+  return closes.map((close, index) => ({
+    ts: 1_700_000_000_000 + index * 60_000,
+    o: close, h: close + 0.1, l: close - 0.1, c: close, v: 10, confirm: "1"
+  }));
+}
 
 test("normalizes perpetual pair symbols and supported timeframe strings", () => {
   assert.equal(normalizePair("zec"), "ZEC-USDT-SWAP");
@@ -86,6 +92,42 @@ test("emits a momentum RSI signal for trend continuation without requiring RSI 7
   assert.ok(result.events.every(event => event.label !== "VOL+RSI" || event.direction !== "SHORT"));
 });
 
+test("detects confirmed hidden bullish divergence only in the matching trend regime", () => {
+  const closes = [100,101.548,102.341,105.056,101.992,98.672,100.902,103.697,100.251,101.472,104.619,109.258,112.105,111.652,111.474,110.048,109.628,109.264,106.633,111.497,115.976,119.157,122.193,126.173,129.516,134.42,138.788,135.238,138.571,142.614,145.659,140.903,138.843,135.91,136.694,133.26,129.257,130.11,128.825,132.162,134.311];
+  const bars = pivotCandles(closes);
+  const config = { volumeRsiEnabled:false, hiddenDivergenceEnabled:true, hiddenDivergenceMinRsiDelta:2, rsiLength:5, swingLength:2, bosEnabled:false, bosAlerts:false, groupSignals:false };
+  const options = { now:bars.at(-1).ts+60000, config, marketRegime:{state:"TREND",direction:"LONG"} };
+  const result = evaluateScalpingBars(bars,"ZEC","1m",options);
+  const signal = result.events.find(event=>event.label==="HIDDEN-BULLISH-DIVERGENCE");
+  assert.ok(signal); assert.equal(signal.direction,"LONG");
+  assert.equal(signal.details.previousPivotTs,bars[18].ts);
+  assert.equal(signal.details.currentPivotTs,bars[38].ts);
+  assert.equal(signal.candleTs,bars[40].ts);
+  const reversal = evaluateScalpingBars(bars,"ZEC","1m",{...options,marketRegime:{state:"REVERSAL",direction:"LONG"}});
+  const opposite = evaluateScalpingBars(bars,"ZEC","1m",{...options,marketRegime:{state:"TREND",direction:"SHORT"}});
+  assert.equal(reversal.events.some(event=>event.label?.startsWith("HIDDEN-")),false);
+  assert.equal(opposite.events.some(event=>event.label?.startsWith("HIDDEN-")),false);
+});
+
+test("detects hidden bearish divergence as a separate SHORT trend-continuation signal", () => {
+  const closes = [150,154.747,156.24,155.137,159.456,160.289,160.835,160.014,161.508,158.874,157.106,157.581,158.987,155.004,157.913,161.121,157.04,157.408,159.891,156.697,152.066,151.947,149.422,154.132,153.401,155.637,152.971,149.662,146.368,146.025,147.194,142.568,141.405,136.617,139.301,138.409,139.089,136.337,139.844,135.953,136.615];
+  const bars = pivotCandles(closes);
+  const result = evaluateScalpingBars(bars,"NEAR","1m",{now:bars.at(-1).ts+60000,marketRegime:{state:"TREND",direction:"SHORT"},config:{volumeRsiEnabled:false,hiddenDivergenceEnabled:true,hiddenDivergenceMinRsiDelta:2,rsiLength:5,swingLength:2,bosEnabled:false,bosAlerts:false,groupSignals:false}});
+  const signal=result.events.find(event=>event.label==="HIDDEN-BEARISH-DIVERGENCE");
+  assert.ok(signal); assert.equal(signal.direction,"SHORT");
+  assert.equal(signal.details.previousPivotTs,bars[30].ts);
+  assert.equal(signal.details.currentPivotTs,bars[38].ts);
+});
+
+test("hidden divergence waits for full pivot confirmation and configured RSI delta", () => {
+  const closes = [100,101.548,102.341,105.056,101.992,98.672,100.902,103.697,100.251,101.472,104.619,109.258,112.105,111.652,111.474,110.048,109.628,109.264,106.633,111.497,115.976,119.157,122.193,126.173,129.516,134.42,138.788,135.238,138.571,142.614,145.659,140.903,138.843,135.91,136.694,133.26,129.257,130.11,128.825,132.162,134.311];
+  const bars=pivotCandles(closes);
+  const config={volumeRsiEnabled:false,hiddenDivergenceEnabled:true,hiddenDivergenceMinRsiDelta:2,rsiLength:5,swingLength:2,bosEnabled:false,bosAlerts:false,groupSignals:false};
+  const incomplete=evaluateScalpingBars(bars.slice(0,40),"ZEC","1m",{config,marketRegime:{state:"TREND",direction:"LONG"}});
+  const strict=evaluateScalpingBars(bars,"ZEC","1m",{config:{...config,hiddenDivergenceMinRsiDelta:20},marketRegime:{state:"TREND",direction:"LONG"}});
+  assert.equal(incomplete.events.some(event=>event.label?.startsWith("HIDDEN-")),false);
+  assert.equal(strict.events.some(event=>event.label?.startsWith("HIDDEN-")),false);
+});
 test("does not emit the same candle twice after the state is restored", () => {
   const bars = candles([100, 99, 98, 97, 98], [10, 10, 10, 10, 100]);
   const options = {
