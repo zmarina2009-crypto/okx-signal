@@ -6,11 +6,11 @@
   "use strict";
 
   const ALERT_DEFAULTS = { volume: true, rsi: true, sma: true, vp: true, comboEnabled: false };
-  const SCALPING_DEFAULTS = { enabled: true, volumeRsiEnabled: true, bosEnabled: true, bosAlerts: true };
-  const SOURCES = ["volume", "rsi", "sma", "vpPoc", "vpOther", "bos", "combo", "scalping"];
+  const SCALPING_DEFAULTS = { enabled: true, volumeRsiEnabled: true, bosEnabled: true, bosAlerts: true, hiddenDivergenceEnabled: true };
+  const SOURCES = ["volume", "rsi", "sma", "vpPoc", "vpOther", "bos", "combo", "scalping", "hiddenDivergence"];
   const SOURCE_LABELS = {
     volume: "Volume", rsi: "RSI", sma: "SMA21", vpPoc: "VP POC",
-    vpOther: "VP", bos: "BOS", combo: "COMBO", scalping: "Scalping"
+    vpOther: "VP", bos: "BOS", combo: "COMBO", scalping: "Scalping", hiddenDivergence: "Скрытая дивергенция"
   };
 
   function readStored(storage, key, defaults) {
@@ -44,7 +44,8 @@
         enabled: asEnabled(scalping, "enabled", SCALPING_DEFAULTS.enabled),
         volumeRsiEnabled: asEnabled(scalping, "volumeRsiEnabled", SCALPING_DEFAULTS.volumeRsiEnabled),
         bosEnabled: asEnabled(scalping, "bosEnabled", SCALPING_DEFAULTS.bosEnabled),
-        bosAlerts: asEnabled(scalping, "bosAlerts", SCALPING_DEFAULTS.bosAlerts)
+        bosAlerts: asEnabled(scalping, "bosAlerts", SCALPING_DEFAULTS.bosAlerts),
+        hiddenDivergenceEnabled: asEnabled(scalping, "hiddenDivergenceEnabled", SCALPING_DEFAULTS.hiddenDivergenceEnabled)
       }
     };
   }
@@ -52,6 +53,7 @@
   function sourceFor(meta) {
     const kind = String(meta && meta.kind || "").toLowerCase();
     const label = String(meta && meta.label || "").toLowerCase();
+    if (kind === "hidden-divergence" || label.startsWith("hidden-")) return "hiddenDivergence";
     if (kind === "vp") return /\bpoc\b/.test(label) ? "vpPoc" : "vpOther";
     if (kind === "rsi-repeat" || (kind === "rsi" && /(повтор|repeat)/.test(label))) return "scalping";
     return SOURCES.includes(kind) ? kind : null;
@@ -110,6 +112,7 @@
       case "combo": return !!alerts.comboEnabled;
       case "bos": return !!(scalping.enabled && scalping.bosEnabled && scalping.bosAlerts);
       case "scalping": return !!(scalping.enabled && scalping.volumeRsiEnabled);
+      case "hiddenDivergence": return !!(scalping.enabled && scalping.hiddenDivergenceEnabled);
       default: return false;
     }
   }

@@ -24,6 +24,8 @@
     cooldownSeconds: 60,
     rsiClusterAtrMultiplier: 1,
     groupSignals: true,
+    hiddenDivergenceEnabled: true,
+    hiddenDivergenceMinRsiDelta: 2,
     slots: [
       { enabled: true, pair: "", tf: "1m" },
       { enabled: false, pair: "", tf: "1m" },
@@ -70,6 +72,8 @@
   cfg.swingLength = clamp(Math.round(Number(cfg.swingLength) || 3), 1, 20);
   cfg.cooldownSeconds = clamp(Math.round(Number(cfg.cooldownSeconds) || 60), 1, 86400);
   cfg.rsiClusterAtrMultiplier = clamp(Number(cfg.rsiClusterAtrMultiplier) || 1, 0.25, 3);
+  cfg.hiddenDivergenceEnabled = cfg.hiddenDivergenceEnabled !== false;
+  cfg.hiddenDivergenceMinRsiDelta = clamp(Number.isFinite(Number(cfg.hiddenDivergenceMinRsiDelta)) ? Number(cfg.hiddenDivergenceMinRsiDelta) : 2, 0, 25);
   if (!["chart", "alerts", "multi"].includes(cfg.scope)) cfg.scope = "chart";
   if (!Array.isArray(cfg.slots)) cfg.slots = DEFAULTS.slots.map(slot => Object.assign({}, slot));
   cfg.slots = Array.from({ length: 3 }, (_, index) => {
@@ -238,6 +242,57 @@
     return null;
   }
 
+  function confirmedPivots(bars, length, type) {
+    const field = type === "high" ? "h" : "l";
+    const pivots = [];
+    const lastCandidate = bars.length - 1 - length;
+    for (let i = length; i <= lastCandidate; i++) {
+      const price = Number(bars[i] && bars[i][field]);
+      if (!Number.isFinite(price)) continue;
+      let isPivot = true;
+      for (let j = i - length; j <= i + length; j++) {
+        if (j === i) continue;
+        const other = Number(bars[j] && bars[j][field]);
+        if (!Number.isFinite(other) || (type === "high" ? other >= price : other <= price)) {
+          isPivot = false; break;
+        }
+      }
+      if (isPivot) pivots.push({ price, ts: Number(bars[i].ts), index: i });
+    }
+    return pivots;
+  }
+
+  // Hidden divergence is confirmed only when all right-side swing candles close.
+  function detectHiddenDivergence(bars, rsiValues, length, minRsiDelta) {
+    const swing = clamp(Math.round(Number(length) || 3), 1, 20);
+    const minimumDelta = clamp(Number.isFinite(Number(minRsiDelta)) ? Number(minRsiDelta) : 2, 0, 25);
+    if (!Array.isArray(bars) || !Array.isArray(rsiValues) || bars.length < swing * 2 + 3) return null;
+    const latestCandidateIndex = bars.length - 1 - swing;
+    const lows = confirmedPivots(bars, swing, "low");
+    const highs = confirmedPivots(bars, swing, "high");
+    let bullish = null, bearish = null;
+    if (lows.length >= 2) {
+      const previous = lows[lows.length - 2], current = lows[lows.length - 1];
+      const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
+      const rsiDelta = Number(previousRsi) - Number(currentRsi);
+      if (current.index === latestCandidateIndex && current.price > previous.price &&
+          Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+        bullish = { type: "HIDDEN_BULLISH", direction: "LONG", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
+      }
+    }
+    if (highs.length >= 2) {
+      const previous = highs[highs.length - 2], current = highs[highs.length - 1];
+      const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
+      const rsiDelta = Number(currentRsi) - Number(previousRsi);
+      if (current.index === latestCandidateIndex && current.price < previous.price &&
+          Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+        bearish = { type: "HIDDEN_BEARISH", direction: "SHORT", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
+      }
+    }
+    if (bullish && bearish) return null;
+    return bullish || bearish;
+  }
+
   function detectBos(bars) {
     const length = cfg.swingLength;
     if (bars.length < length * 2 + 3) return null;
@@ -318,10 +373,12 @@
     return {marker,merged:false};
   }
 
-  function addHistory(kind, pair, tf, direction, message, ts, price, situationResult) {
+  function addHistory(kind, pair, tf, direction, message, ts, price, situationResult, label, details) {
     const situationMarker=situationResult&&situationResult.marker;
     const item = {
       kind, pair, tf, direction, message,
+      ...(label ? { label } : {}),
+      ...(details ? { details } : {}),
       price: Number.isFinite(Number(price)) && Number(price) > 0 ? Number(price) : null,
       ts: Number(ts) || Date.now(),
       signalTs: Date.now(),
@@ -347,15 +404,15 @@
     return true;
   }
 
-  function emit(kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius) {
+  function emit(kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius, cooldownScope, details) {
     if ((direction === "LONG" && !cfg.longEnabled) || (direction === "SHORT" && !cfg.shortEnabled)) return null;
-    if (state.fired.includes(uniqueId) || !shouldEmit([kind, pair, tf, direction].join("|"))) return null;
+    if (state.fired.includes(uniqueId) || !shouldEmit([cooldownScope || kind, pair, tf, direction].join("|"))) return null;
     state.fired.push(uniqueId);
     const situationResult=addChartMarker({
       pair, tf, ts: Number(candle.ts), price,
       entryPrice: Number(candle.c), direction, label, kind, zoneRadius
     });
-    const historyItem = addHistory(kind, pair, tf, direction, message, candle.ts, price, situationResult);
+    const historyItem = addHistory(kind, pair, tf, direction, message, candle.ts, price, situationResult, label, details);
     if(!situationResult||!situationResult.merged)tone(direction);
     saveState();
     return historyItem || null;
@@ -493,6 +550,41 @@
       (currentRsi >= cfg.rsiOverbought || (previousRsi != null &&
         previousRsi >= cfg.rsiOverbought && currentRsi < cfg.rsiOverbought));
 
+    const hiddenDivergence = cfg.hiddenDivergenceEnabled
+      ? detectHiddenDivergence(bars, values, cfg.swingLength, cfg.hiddenDivergenceMinRsiDelta)
+      : null;
+    if (hiddenDivergence) {
+      const isLong = hiddenDivergence.direction === "LONG";
+      const label = isLong ? "HIDDEN-BULLISH-DIVERGENCE" : "HIDDEN-BEARISH-DIVERGENCE";
+      const details = {
+        previousPivotTs: hiddenDivergence.previousPivot.ts,
+        currentPivotTs: hiddenDivergence.currentPivot.ts,
+        previousPivotPrice: hiddenDivergence.previousPivot.price,
+        currentPivotPrice: hiddenDivergence.currentPivot.price,
+        previousRsi: Number(hiddenDivergence.previousRsi.toFixed(2)),
+        currentRsi: Number(hiddenDivergence.currentRsi.toFixed(2)),
+        rsiDelta: Number(hiddenDivergence.rsiDelta.toFixed(2))
+      };
+      const id = [
+        "hidden-divergence", pair, normalizeTf(tf), hiddenDivergence.direction,
+        hiddenDivergence.previousPivot.ts, hiddenDivergence.currentPivot.ts
+      ].join("|");
+      const zoneRadius = Math.max(
+        (averageTrueRange(bars, 14) || 0) * 1.25,
+        Math.abs(Number(candle.c) || 0) * 0.00025
+      );
+      const message = (isLong
+        ? "🟢 LONG • скрытая бычья дивергенция"
+        : "🔴 SHORT • скрытая медвежья дивергенция") +
+        (isLong
+          ? " • цена: более высокий минимум, RSI: более низкий минимум"
+          : " • цена: более низкий максимум, RSI: более высокий максимум") +
+        " • RSI " + details.previousRsi.toFixed(2) + " → " + details.currentRsi.toFixed(2) +
+        " • " + pair + " • " + tf;
+      emit("scalping", pair, tf, candle, hiddenDivergence.direction, Number(candle.c),
+        label, message, id, zoneRadius, "hidden-divergence", details);
+    }
+
     const bos = detectBos(bars);
     if (bos && cfg.bosEnabled && cfg.bosAlerts) {
       const pivotId = ["bos", pair, normalizeTf(tf), bos.direction, bos.pivotTs].join("|");
@@ -612,6 +704,7 @@
       const sourceCell = document.createElement("div");
       sourceCell.className = "st-history-cell st-history-source";
       sourceCell.textContent = entry.kind === "bos" ? "BOS" :
+        String(entry.label || "").startsWith("HIDDEN-") ? "Скрытая дивергенция" :
         entry.kind === "scalping" ? "Volume + RSI" :
         entry.kind === "rsi-repeat" ? "RSI · повтор" : String(entry.kind || "—");
 
@@ -633,7 +726,13 @@
         ? " · Торговая ситуация: "+(entry.situationLabel||"VP POC / BOS")+
           (entry.mergedIntoSituation?" · добавлено к группе":"")+" · событий: "+(Number(entry.situationEventCount)||1)
         : "";
-      detail.textContent = (entry.message || "") + situationText +
+      const divergenceDetails = entry.details
+        ? " · Pivot: " + Number(entry.details.previousPivotPrice).toLocaleString("ru-RU", { maximumFractionDigits: 8 }) +
+          " → " + Number(entry.details.currentPivotPrice).toLocaleString("ru-RU", { maximumFractionDigits: 8 }) +
+          " · RSI: " + Number(entry.details.previousRsi).toFixed(2) +
+          " → " + Number(entry.details.currentRsi).toFixed(2)
+        : "";
+      detail.textContent = (entry.message || "") + divergenceDetails + situationText +
         (mergedCount ? " · Объединено повторов в этой ситуации: " + mergedCount : "");
 
       row.append(timeCell, pairCell, sourceCell, directionCell, priceCell, detail);
@@ -682,6 +781,8 @@
       stVolumePeriod: "volumePeriod", stVolumeMultiplier: "volumeMultiplier",
       stRsiLength: "rsiLength", stRsiOversold: "rsiOversold", stRsiOverbought: "rsiOverbought",
       stRsiClusterAtr: "rsiClusterAtrMultiplier", stGroupSignals: "groupSignals",
+      stHiddenDivergenceEnabled: "hiddenDivergenceEnabled",
+      stHiddenDivergenceMinRsiDelta: "hiddenDivergenceMinRsiDelta",
       stBosEnabled: "bosEnabled", stBosAlerts: "bosAlerts", stSwingLength: "swingLength",
       stRequireBos: "requireBos", stLongEnabled: "longEnabled", stShortEnabled: "shortEnabled",
       stSoundEnabled: "soundEnabled", stCooldown: "cooldownSeconds"
@@ -737,6 +838,9 @@
               '<label class="st-check"><input id="stBosAlerts" type="checkbox"> Отдельные алерты BOS</label>' +
               '<label class="st-check st-wide"><input id="stRequireBos" type="checkbox"> Требовать BOS в ту же сторону для сигнала Volume + RSI</label></div>' +
               '<p class="st-hint">BOS LONG — закрытие выше последнего подтверждённого swing high. BOS SHORT — закрытие ниже swing low. Pivot подтверждается после указанного числа свечей справа, без перерисовки.</p></section>' +
+            '<section class="st-card"><label class="st-check"><input id="stHiddenDivergenceEnabled" type="checkbox"> <b>Скрытая дивергенция</b></label>' +
+              '<div class="st-fields"><label>Минимальная разница RSI<input id="stHiddenDivergenceMinRsiDelta" type="number" min="0" max="25" step="0.5"></label></div>' +
+              '<p class="st-hint">LONG: цена формирует более высокий минимум, RSI — более низкий. SHORT: цена формирует более низкий максимум, RSI — более высокий. Алерт появится после закрытия свечей, подтверждающих второй swing. Модель работает отдельно от Volume + RSI и BOS.</p></section>' +
           '</div>' +
           '<section class="st-card st-direction"><b>Направления и уведомления</b><div class="st-inline">' +
             '<label class="st-check"><input id="stLongEnabled" type="checkbox"> LONG</label>' +
@@ -790,6 +894,8 @@
       stRsiOversold: ["rsiOversold", (v) => clamp(Math.round(Number(v) || 30), 1, 49)],
       stRsiOverbought: ["rsiOverbought", (v) => clamp(Math.round(Number(v) || 70), 51, 99)],
       stRsiClusterAtr: ["rsiClusterAtrMultiplier", (v) => clamp(Number(v) || 1, 0.25, 3)],
+      stHiddenDivergenceEnabled: ["hiddenDivergenceEnabled", (v) => v],
+      stHiddenDivergenceMinRsiDelta: ["hiddenDivergenceMinRsiDelta", (v) => clamp(Number.isFinite(Number(v)) ? Number(v) : 2, 0, 25)],
       stGroupSignals: ["groupSignals", (v) => v],
       stBosEnabled: ["bosEnabled", (v) => v],
       stBosAlerts: ["bosAlerts", (v) => v],
@@ -964,6 +1070,7 @@
       evaluateBars,
       averageVolume,
       rsiSeries,
+      detectHiddenDivergence,
       poll,
       getMarkers: () => testMarkers.slice(),
       getLastCheckAt: () => lastCheckAt,
