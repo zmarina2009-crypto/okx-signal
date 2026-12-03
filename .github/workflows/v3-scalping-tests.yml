@@ -1,6 +1,12 @@
 name: V3 scalping engine tests
 
 on:
+  push:
+    branches:
+      - feature/v3-scalping-foundation
+    paths:
+      - "v3/**"
+      - ".github/workflows/v3-scalping-tests.yml"
   pull_request:
     paths:
       - "v3/**"
