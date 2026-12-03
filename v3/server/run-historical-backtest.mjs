@@ -20,7 +20,7 @@ function readArgs(argv) {
   return {
     pairs: String(values.pairs || "ZEC,NEAR").split(",").map(value => value.trim()).filter(Boolean),
     timeframe: values.timeframe || "1m",
-    maxCandles: Math.max(300, Math.min(20_000, Number(values["max-candles"]) || 5_000)),
+    maxCandles: Math.max(300, Math.min(10_000, Number(values["max-candles"]) || 5_000)),
     stopMode: ["swing", "atr", "both"].includes(requestedStopMode) ? requestedStopMode : "swing",
     atrMultiplier: Number(values["atr-multiplier"]) || 1.5,
     swingLookback: Number(values["swing-lookback"]) || 12,
