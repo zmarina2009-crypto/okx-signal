@@ -149,6 +149,24 @@ function summarizeTrades(trades, initialCapital) {
   };
 }
 
+function summarizeRegimePerformance(trades, regime, initialCapital) {
+  const selected = trades.filter(trade => trade.regime === regime);
+  const byDirection = {
+    LONG: summarizeTrades(selected.filter(trade => trade.direction === "LONG"), initialCapital),
+    SHORT: summarizeTrades(selected.filter(trade => trade.direction === "SHORT"), initialCapital)
+  };
+  const labels = [...new Set(selected.map(trade => trade.signalLabel || "UNLABELED"))].sort();
+  const bySignalLabel = Object.fromEntries(labels.map(label => [
+    label,
+    summarizeTrades(selected.filter(trade => (trade.signalLabel || "UNLABELED") === label), initialCapital)
+  ]));
+  return {
+    ...summarizeTrades(selected, initialCapital),
+    byDirection,
+    bySignalLabel
+  };
+}
+
 /**
  * Walk-forward simulation: each signal is evaluated using candles available
  * at that close, entered at the next candle open, and exited only on later bars.
@@ -162,7 +180,9 @@ export function runHistoricalBacktest({
   structureBarsByTimeframe = {},
   scalpingConfig = {},
   marketRegimeConfig = {},
-  backtestConfig = {}
+  backtestConfig = {},
+  classifyMarketRegimeFn = classifyMarketRegime,
+  evaluateScalpingBarsFn = evaluateScalpingBars
 }) {
   const normalizedPair = normalizePair(pair);
   const tf = normalizeTimeframe(timeframe);
@@ -216,12 +236,12 @@ export function runHistoricalBacktest({
         return [higherTf, (higherBars || []).filter(bar => Number(bar.ts) + higherMs <= candleCloseTs)];
       })
     );
-    const regime = classifyMarketRegime(history, marketRegimeConfig, {
+    const regime = classifyMarketRegimeFn(history, marketRegimeConfig, {
       higherTimeframeBars: closedProfileBars,
       structureBarsByTimeframe: closedStructureBarsByTimeframe,
       timeframe: tf
     });
-    const scalpingResult = evaluateScalpingBars(history, normalizedPair, tf, {
+    const scalpingResult = evaluateScalpingBarsFn(history, normalizedPair, tf, {
       config: scalpingConfig,
       state: engineState,
       marketRegime: { state: regime.state, direction: regime.direction },
@@ -257,8 +277,8 @@ export function runHistoricalBacktest({
       hiddenDivergenceBlockedUntilIndex = trade.exitIndex;
     }
 
-    // Existing strategy portfolio stays unchanged.
-    if (i <= blockedUntilIndex) continue;
+    // Count and diagnose every candle, including periods when a virtual position is open.
+    // The open-position guard below still prevents overlapping entries.
     if (Object.hasOwn(regimeCounts, regime.state)) regimeCounts[regime.state]++;
     for (const reason of regime.reasons || []) diagnostics.waitReasons[reason] = (diagnostics.waitReasons[reason] || 0) + 1;
 
@@ -349,6 +369,13 @@ export function runHistoricalBacktest({
     diagnostics.matchingSignals++;
     if (regimeDiagnostic) regimeDiagnostic.matchingSignals++;
 
+    // A matching signal is still counted for analysis, but cannot open a
+    // second virtual position while the first one is active.
+    if (i <= blockedUntilIndex) {
+      rejected.signalDuringOpenTrade++;
+      continue;
+    }
+
     const entryIndex = i + 1;
     const entryPrice = bars[entryIndex].o;
     const stopPrice = calculateInitialStop(history, regime.direction, entryPrice, cfg);
@@ -402,9 +429,34 @@ export function runHistoricalBacktest({
       TREND: trades.filter(trade => trade.regime === "TREND").length,
       REVERSAL: trades.filter(trade => trade.regime === "REVERSAL").length
     },
+    regimePerformance: {
+      TREND: summarizeRegimePerformance(trades, "TREND", cfg.initialCapital),
+      REVERSAL: summarizeRegimePerformance(trades, "REVERSAL", cfg.initialCapital)
+    },
     regimeCounts,
     diagnostics,
     rejected,
     trades
+  };
+}
+
+
+/**
+ * Runs both stop methods against the exact same already-fetched candle arrays.
+ * This prevents a moving market-data endpoint from changing the sample between
+ * the swing and ATR comparisons.
+ */
+export function runStopModeComparison(input = {}) {
+  const sharedInput = { ...input };
+  const baseConfig = { ...(input.backtestConfig || {}) };
+  return {
+    swing: runHistoricalBacktest({
+      ...sharedInput,
+      backtestConfig: { ...baseConfig, stopMode: "swing" }
+    }),
+    atr: runHistoricalBacktest({
+      ...sharedInput,
+      backtestConfig: { ...baseConfig, stopMode: "atr" }
+    })
   };
 }

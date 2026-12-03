@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calculateInitialStop, normalizeBacktestConfig, runHistoricalBacktest, simulatePosition } from "./historical-backtest.mjs";
+import { calculateInitialStop, normalizeBacktestConfig, runHistoricalBacktest, runStopModeComparison, simulatePosition } from "./historical-backtest.mjs";
 
 const sampleBars = [
   { ts:1,o:100,h:102,l:99,c:101,v:10 },
@@ -143,4 +143,97 @@ test("scalping engine diagnostics process every candle even while regime is not 
   assert.equal(result.diagnostics.scalpingEvents, 1);
   assert.equal(result.diagnostics.scalpingEventsOnActionableBars, 0);
   assert.equal(result.summary.trades, 0);
+});
+
+
+test("regime counts and signal diagnostics include candles while a virtual position is open", () => {
+  const states = [
+    "TREND", "TREND", "FLAT", "TREND", "TREND", "TREND",
+    "WAIT", "TREND", "REVERSAL", "REVERSAL", "FLAT", "WAIT", "WAIT"
+  ];
+  const candles = states.map((_, index) => ({
+    ts: 1_700_000_000_000 + index * 60_000,
+    o: 100,
+    h: 100.5,
+    l: index < 4 || index === 7 || index === 8 ? 98 : 99.8,
+    c: 100,
+    v: 10,
+    confirm: "1"
+  }));
+  const signalAt = new Map([
+    [3, { direction: "LONG", label: "VOL+RSI-MOMENTUM" }],
+    [5, { direction: "LONG", label: "VOL+RSI-MOMENTUM" }],
+    [8, { direction: "LONG", label: "VOL+RSI" }]
+  ]);
+  const result = runHistoricalBacktest({
+    pair: "ZEC-USDT-SWAP",
+    timeframe: "1m",
+    candles,
+    backtestConfig: {
+      stopMode: "swing",
+      swingLookback: 2,
+      riskPercent: 0.5,
+      rewardRisk: 5,
+      breakEvenAtR: 1,
+      maxBarsInTrade: 3,
+      feeRate: 0,
+      slippageRate: 0
+    },
+    classifyMarketRegimeFn(history) {
+      const state = states[history.length - 1];
+      return {
+        state,
+        direction: state === "TREND" || state === "REVERSAL" ? "LONG" : null,
+        actionable: state === "TREND" || state === "REVERSAL",
+        blockSignals: state !== "TREND" && state !== "REVERSAL",
+        reasons: ["test:" + state]
+      };
+    },
+    evaluateScalpingBarsFn(history, pair, tf, options) {
+      const signal = signalAt.get(history.length - 1);
+      return {
+        events: signal ? [{
+          kind: "scalping",
+          pair,
+          tf,
+          direction: signal.direction,
+          label: signal.label
+        }] : [],
+        state: options.state,
+        metrics: {}
+      };
+    }
+  });
+
+  assert.deepEqual(result.regimeCounts, { TREND: 6, REVERSAL: 2, FLAT: 2, WAIT: 2 });
+  assert.equal(result.diagnostics.actionableRegimeBars, 8);
+  assert.equal(result.diagnostics.scalpingEvents, 3);
+  assert.equal(result.diagnostics.matchingSignals, 3);
+  assert.equal(result.rejected.signalDuringOpenTrade, 1);
+  assert.equal(result.summary.trades, 2);
+  assert.equal(result.regimePerformance.TREND.trades, 1);
+  assert.equal(result.regimePerformance.REVERSAL.trades, 1);
+  assert.equal(result.regimePerformance.TREND.byDirection.LONG.trades, 1);
+  assert.equal(result.regimePerformance.REVERSAL.bySignalLabel["VOL+RSI"].trades, 1);
+  assert.equal(result.diagnostics.waitReasons["test:TREND"], 6);
+  assert.equal(result.diagnostics.waitReasons["test:REVERSAL"], 2);
+});
+
+test("swing and ATR comparisons use identical primary and higher-timeframe candle windows", () => {
+  const higher = sampleBars.map(bar => ({ ...bar, confirm: "1" }));
+  const comparison = runStopModeComparison({
+    pair: "ZEC-USDT-SWAP",
+    timeframe: "1m",
+    candles: sampleBars.map(bar => ({ ...bar, confirm: "1" })),
+    higherTimeframeCandles: higher,
+    marketRegimeConfig: { enabled: false },
+    scalpingConfig: { enabled: false },
+    backtestConfig: { riskPercent: 0.5 }
+  });
+
+  assert.equal(comparison.swing.config.stopMode, "swing");
+  assert.equal(comparison.atr.config.stopMode, "atr");
+  assert.deepEqual(comparison.swing.data, comparison.atr.data);
+  assert.deepEqual(comparison.swing.trades, comparison.atr.trades);
+  assert.equal(comparison.swing.data.candles, sampleBars.length);
 });

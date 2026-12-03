@@ -23,15 +23,16 @@ on:
           - "5m"
           - "15m"
       max_candles:
-        description: "Confirmed candles per pair"
+        description: "Confirmed candles per pair (20,000 = about 14 days at 1m or 69 days at 5m)"
         required: true
-        default: "5000"
+        default: "20000"
         type: choice
         options:
           - "1000"
           - "3000"
           - "5000"
           - "10000"
+          - "20000"
 
 permissions:
   contents: read
@@ -42,9 +43,9 @@ concurrency:
 
 jobs:
   backtest:
-    name: OKX historical data — swing vs ATR
+    name: OKX historical data — identical swing vs ATR sample
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout selected V3 branch
         uses: actions/checkout@v4
@@ -54,7 +55,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Run swing-stop backtest
+      - name: Run both stop methods on one shared candle set
         working-directory: v3/server
         env:
           PAIRS: ${{ inputs.pairs }}
@@ -62,23 +63,48 @@ jobs:
           MAX_CANDLES: ${{ inputs.max_candles }}
         run: |
           npm install --no-audit --no-fund
-          npm run --silent backtest -- --pairs="$PAIRS" --timeframe="$TIMEFRAME" --max-candles="$MAX_CANDLES" --stop-mode=swing > backtest-swing.txt
-          cat backtest-swing.txt
-      - name: Run ATR-stop backtest
+          npm run --silent backtest -- --pairs="$PAIRS" --timeframe="$TIMEFRAME" --max-candles="$MAX_CANDLES" --stop-mode=both > backtest-comparison.json
+      - name: Add separate TREND and REVERSAL results to workflow summary
         working-directory: v3/server
-        env:
-          PAIRS: ${{ inputs.pairs }}
-          TIMEFRAME: ${{ inputs.timeframe }}
-          MAX_CANDLES: ${{ inputs.max_candles }}
         run: |
-          npm run --silent backtest -- --pairs="$PAIRS" --timeframe="$TIMEFRAME" --max-candles="$MAX_CANDLES" --stop-mode=atr --atr-multiplier=1.5 > backtest-atr.txt
-          cat backtest-atr.txt
-      - name: Upload reports
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const payload = JSON.parse(fs.readFileSync("backtest-comparison.json", "utf8"));
+          const lines = [
+            "# V3 historical backtest",
+            "",
+            "Swing and ATR were evaluated on the same fetched primary and higher-timeframe candle arrays for each pair.",
+            "",
+            "| Pair | Timeframe | Candles | Start (UTC) | End (UTC) |",
+            "|---|---:|---:|---|---|"
+          ];
+          const date = value => value ? new Date(value).toISOString() : "—";
+          for (const item of payload.reports) {
+            lines.push(`| ${item.pair} | ${item.timeframe} | ${item.candleWindow.candles} | ${date(item.candleWindow.start)} | ${date(item.candleWindow.end)} |`);
+          }
+          const fmt = (value, digits = 2) => value == null ? "—" : Number.isFinite(Number(value)) ? Number(value).toFixed(digits) : "—";
+          for (const item of payload.reports) {
+            lines.push("", `## ${item.pair} — ${item.timeframe}`, "");
+            lines.push("### Data audit", "");
+            lines.push(`Primary candles: ${item.dataAudit.primary.loadedCandles}/${item.dataAudit.primary.requestedCandles ?? "—"}; gaps: ${item.dataAudit.primary.missingCandles}; duplicates: ${item.dataAudit.primary.duplicateTimestamps}; continuous: ${item.dataAudit.primary.isContinuous ? "yes" : "no"}.`, "");
+            lines.push("| Stop method | Regime | Trades | Wins | Win rate | Profit Factor | Net PnL | Max drawdown | Expectancy (R) |");
+            lines.push("|---|---|---:|---:|---:|---:|---:|---:|---:|");
+            for (const [method, report] of Object.entries(item.comparisons)) {
+              for (const regime of ["TREND", "REVERSAL"]) {
+                const stats = report.regimePerformance[regime];
+                lines.push(`| ${method.toUpperCase()} | ${regime} | ${stats.trades} | ${stats.wins} | ${fmt(stats.winRatePct)}% | ${fmt(stats.profitFactor)} | ${fmt(stats.netPnl)} | ${fmt(stats.maxDrawdownPct)}% | ${fmt(stats.expectancyR, 3)} |`);
+              }
+              lines.push(`| ${method.toUpperCase()} | **TOTAL** | **${report.summary.trades}** | **${report.summary.wins}** | **${fmt(report.summary.winRatePct)}%** | **${fmt(report.summary.profitFactor)}** | **${fmt(report.summary.netPnl)}** | **${fmt(report.summary.maxDrawdownPct)}%** | **${fmt(report.summary.expectancyR, 3)}** |`);
+              const hidden = report.hiddenDivergence.summary;
+              lines.push("", `Hidden divergence (${method.toUpperCase()}): ${hidden.trades} trades, ${hidden.wins} wins, win rate ${fmt(hidden.winRatePct)}%, PF ${fmt(hidden.profitFactor)}, net PnL ${fmt(hidden.netPnl)}.`, "");
+            }
+          }
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          NODE
+      - name: Upload comparison report
         uses: actions/upload-artifact@v4
         with:
-          name: v3-historical-backtest-reports
-          path: |
-            v3/server/backtest-swing.txt
-            v3/server/backtest-atr.txt
+          name: v3-historical-backtest-comparison
+          path: v3/server/backtest-comparison.json
           if-no-files-found: error
           retention-days: 14
