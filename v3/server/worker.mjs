@@ -8,6 +8,7 @@ import { classifyMarketRegime, resolveProfileTimeframe } from "./market-regime.m
 import { createDefaultWorkerConfig, getEnabledTargets, normalizeWorkerConfig } from "./worker-config.mjs";
 import { validatePushSubscription } from "./notification-delivery.mjs";
 import { flushPendingNotifications } from "./notification-outbox.mjs";
+import { filterScalpingSignalsByMarketRegime } from "./regime-signal-filter.mjs";
 
 const PORT = Math.max(1, Number(process.env.PORT) || 3000);
 const POLL_INTERVAL_MS = Math.max(10_000, Math.min(120_000, Number(process.env.POLL_INTERVAL_MS) || 20_000));
@@ -119,22 +120,6 @@ function makeSignalKey(signal) {
   return [signal.kind, signal.pair, signal.tf, signal.direction, signal.candleTs, signal.label || ""].join("|");
 }
 
-export function filterScalpingSignalsByMarketRegime(events, regime) {
-  const signals = Array.isArray(events) ? events : [];
-  const isHiddenDivergence = signal =>
-    signal?.alertType === "hidden-divergence" || String(signal?.label || "").startsWith("HIDDEN-");
-
-  // Hidden divergence is its own continuation model. It must still be evaluated
-  // and delivered when the general regime classifier reports WAIT/FLAT, and it
-  // must not be vetoed by the classifier's direction when the two disagree.
-  if (regime?.blockSignals === true) {
-    return signals.filter(isHiddenDivergence);
-  }
-  if (regime?.actionable === true && regime.direction) {
-    return signals.filter(signal => isHiddenDivergence(signal) || signal.direction === regime.direction);
-  }
-  return signals;
-}
 
 async function flushNotificationOutbox(now = Date.now()) {
   if (!state || outboxFlushing) return { skipped: true, reason: "already_flushing_or_uninitialized" };
