@@ -110,7 +110,7 @@
           <input id="volume-rsi-enabled" type="checkbox" checked>
         </label>
         <label class="setting-toggle">
-          <span><strong>Скрытая дивергенция</strong><small>Отдельная модель продолжения тренда; только после подтверждения swing и режима TREND</small></span>
+          <span><strong>Скрытая дивергенция</strong><small>Самостоятельная модель; не зависит от классификатора рыночного режима</small></span>
           <input id="hidden-divergence-enabled" type="checkbox" checked>
         </label>
         <label class="setting-toggle">
@@ -173,11 +173,15 @@
           <input id="rsi-cluster-atr" type="number" min="0.25" max="3" step="0.05" value="1" required>
         </label>
         <label class="field">
+          <span>Размер swing для дивергенции (свечей слева/справа)</span>
+          <input id="hidden-divergence-swing-length" type="number" min="1" max="20" step="1" value="3" required>
+        </label>
+        <label class="field">
           <span>Минимальная разница RSI для дивергенции</span>
           <input id="hidden-divergence-min-rsi" type="number" min="0" max="25" step="0.5" value="2" required>
         </label>
       </div>
-      <p class="hint">Скрытая бычья дивергенция: цена формирует более высокий минимум, RSI — более низкий. Медвежья: цена формирует более низкий максимум, RSI — более высокий. Сигнал появляется после закрытия свечей, подтверждающих pivot. Модель не работает во флете и разворотном режиме.</p>
+      <p class="hint">Скрытая бычья дивергенция: цена формирует более высокий минимум, RSI — более низкий. Медвежья: цена формирует более низкий максимум, RSI — более высокий. Сигнал появляется после закрытия свечей, подтверждающих pivot. Модель работает независимо от фильтра рыночного режима.</p>
       <p class="hint">Периоды и пороги ограничены сервером. RSI перепроданности должен быть ниже RSI перекупленности.</p>
     </section>
 
