@@ -119,6 +119,23 @@ function makeSignalKey(signal) {
   return [signal.kind, signal.pair, signal.tf, signal.direction, signal.candleTs, signal.label || ""].join("|");
 }
 
+export function filterScalpingSignalsByMarketRegime(events, regime) {
+  const signals = Array.isArray(events) ? events : [];
+  const isHiddenDivergence = signal =>
+    signal?.alertType === "hidden-divergence" || String(signal?.label || "").startsWith("HIDDEN-");
+
+  // Hidden divergence is its own continuation model. It must still be evaluated
+  // and delivered when the general regime classifier reports WAIT/FLAT, and it
+  // must not be vetoed by the classifier's direction when the two disagree.
+  if (regime?.blockSignals === true) {
+    return signals.filter(isHiddenDivergence);
+  }
+  if (regime?.actionable === true && regime.direction) {
+    return signals.filter(signal => isHiddenDivergence(signal) || signal.direction === regime.direction);
+  }
+  return signals;
+}
+
 async function flushNotificationOutbox(now = Date.now()) {
   if (!state || outboxFlushing) return { skipped: true, reason: "already_flushing_or_uninitialized" };
   outboxFlushing = true;
@@ -197,30 +214,17 @@ export async function runPollingCycle(options = {}) {
           tf,
           updatedAt: Date.now()
         };
-        let result;
-        if (regime.blockSignals === true) {
-          const prior = state.scalpingStates[key] || {};
-          const confirmed = candles.filter(bar => bar && bar.confirm !== false && String(bar.confirm ?? "1") !== "0");
-          const latestTs = Number(confirmed.at(-1)?.ts);
-          state.scalpingStates[key] = {
-            ...prior,
-            processed: { ...(prior.processed || {}), [key]: latestTs }
-          };
-          result = { events: [], state: state.scalpingStates[key], historyEntries: [] };
-        } else {
-          result = evaluateScalpingBars(candles, pair, tf, {
-            config: state.config.scalping,
-            state: state.scalpingStates[key] || {},
-            marketRegime: { state: regime.state, direction: regime.direction },
-            now: Date.now()
-          });
-          // The regime classifier is authoritative for direction: never allow
-          // an opposite-side scalping alert through a confirmed LONG/SHORT setup.
-          if (regime.actionable === true && regime.direction) {
-            result.events = result.events.filter(signal => signal.direction === regime.direction);
-          }
-          state.scalpingStates[key] = result.state;
-        }
+        const result = evaluateScalpingBars(candles, pair, tf, {
+          config: state.config.scalping,
+          state: state.scalpingStates[key] || {},
+          marketRegime: { state: regime.state, direction: regime.direction },
+          now: Date.now()
+        });
+        // The general regime gate applies to ordinary scalping triggers only.
+        // Hidden divergence is an independent model and bypasses WAIT/FLAT and
+        // directional vetoes, while Volume+RSI and BOS retain existing filters.
+        result.events = filterScalpingSignalsByMarketRegime(result.events, regime);
+        state.scalpingStates[key] = result.state;
         processedTargets++;
 
         for (const signal of result.events) {
