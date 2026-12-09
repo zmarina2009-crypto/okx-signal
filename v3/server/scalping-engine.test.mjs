@@ -99,7 +99,7 @@ test("detects confirmed hidden bullish divergence only in the matching trend reg
   const options = { now:bars.at(-1).ts+60000, config, marketRegime:{state:"TREND",direction:"LONG"} };
   const result = evaluateScalpingBars(bars,"ZEC","1m",options);
   const signal = result.events.find(event=>event.label==="HIDDEN-BULLISH-DIVERGENCE");
-  assert.ok(signal); assert.equal(signal.direction,"LONG");
+  assert.ok(signal); assert.equal(signal.direction,"LONG"); assert.equal(signal.alertType,"hidden-divergence");
   assert.equal(signal.details.previousPivotTs,bars[18].ts);
   assert.equal(signal.details.currentPivotTs,bars[38].ts);
   assert.equal(signal.candleTs,bars[40].ts);
@@ -114,7 +114,7 @@ test("detects hidden bearish divergence as a separate SHORT trend-continuation s
   const bars = pivotCandles(closes);
   const result = evaluateScalpingBars(bars,"NEAR","1m",{now:bars.at(-1).ts+60000,marketRegime:{state:"TREND",direction:"SHORT"},config:{volumeRsiEnabled:false,hiddenDivergenceEnabled:true,hiddenDivergenceMinRsiDelta:2,rsiLength:5,swingLength:2,bosEnabled:false,bosAlerts:false,groupSignals:false}});
   const signal=result.events.find(event=>event.label==="HIDDEN-BEARISH-DIVERGENCE");
-  assert.ok(signal); assert.equal(signal.direction,"SHORT");
+  assert.ok(signal); assert.equal(signal.direction,"SHORT"); assert.equal(signal.alertType,"hidden-divergence");
   assert.equal(signal.details.previousPivotTs,bars[30].ts);
   assert.equal(signal.details.currentPivotTs,bars[38].ts);
 });
