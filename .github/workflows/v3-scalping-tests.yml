@@ -1,6 +1,7 @@
 name: V3 scalping engine tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - feature/v3-scalping-foundation
