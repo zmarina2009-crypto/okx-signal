@@ -18,7 +18,7 @@ test("hidden divergence can be disabled independently and its RSI threshold is b
 });
 
 
-import { filterScalpingSignalsByMarketRegime } from "./worker.mjs";
+import { filterScalpingSignalsByMarketRegime } from "./regime-signal-filter.mjs";
 
 const hiddenLong = { alertType: "hidden-divergence", label: "HIDDEN-BULLISH-DIVERGENCE", direction: "LONG" };
 const hiddenShort = { alertType: "hidden-divergence", label: "HIDDEN-BEARISH-DIVERGENCE", direction: "SHORT" };
