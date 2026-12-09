@@ -16,6 +16,7 @@ const DEFAULT_CONFIG = Object.freeze({
   rsiClusterAtrMultiplier: 1,
   groupSignals: true,
   hiddenDivergenceEnabled: true,
+  hiddenDivergenceSwingLength: 3,
   hiddenDivergenceMinRsiDelta: 2
 });
 
@@ -60,6 +61,7 @@ export function normalizeConfig(input = {}) {
   cfg.shortEnabled = cfg.shortEnabled !== false;
   cfg.groupSignals = cfg.groupSignals !== false;
   cfg.hiddenDivergenceEnabled = cfg.hiddenDivergenceEnabled !== false;
+  cfg.hiddenDivergenceSwingLength = Math.round(clamp(cfg.hiddenDivergenceSwingLength, 1, 20, DEFAULT_CONFIG.hiddenDivergenceSwingLength));
   cfg.hiddenDivergenceMinRsiDelta = clamp(cfg.hiddenDivergenceMinRsiDelta, 0, 25, DEFAULT_CONFIG.hiddenDivergenceMinRsiDelta);
   if (cfg.rsiOversold >= cfg.rsiOverbought) {
     throw new RangeError("RSI oversold must be below RSI overbought.");
@@ -129,6 +131,26 @@ export function rsiSeries(bars, period) {
     out[i] = value();
   }
   return out;
+}
+
+// Match v2 Alerts RSI for hidden divergence: simple average gain/loss on each rolling window.
+export function hiddenDivergenceRsiSeries(bars, period) {
+  const n = Math.max(2, Math.round(Number(period) || 14));
+  const data = Array.isArray(bars) ? bars : [];
+  return data.map((_, index) => {
+    const history = data.slice(0, index + 1);
+    if (history.length < n + 1) return null;
+    let gain = 0, loss = 0;
+    for (let i = history.length - n; i < history.length; i++) {
+      const change = Number(history[i]?.c) - Number(history[i - 1]?.c);
+      if (!Number.isFinite(change)) return null;
+      if (change > 0) gain += change;
+      else loss -= change;
+    }
+    if (loss === 0) return 100;
+    if (gain === 0) return 0;
+    return 100 - (100 / (1 + gain / loss));
+  });
 }
 
 export function averageVolume(bars, period) {
@@ -449,11 +471,11 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     });
   }
 
-  const marketRegime = options.marketRegime || {};
-  const hiddenDivergence = cfg.hiddenDivergenceEnabled && marketRegime.state === "TREND" &&
-    (marketRegime.direction === "LONG" || marketRegime.direction === "SHORT")
-      ? detectHiddenDivergence(bars, values, cfg.swingLength, cfg.hiddenDivergenceMinRsiDelta) : null;
-  if (hiddenDivergence && hiddenDivergence.direction === marketRegime.direction) {
+  // Hidden divergence is independent, as in v2 Alerts: no market-regime gate.
+  const hiddenValues = hiddenDivergenceRsiSeries(bars, cfg.rsiLength);
+  const hiddenDivergence = cfg.hiddenDivergenceEnabled
+    ? detectHiddenDivergence(bars, hiddenValues, cfg.hiddenDivergenceSwingLength, cfg.hiddenDivergenceMinRsiDelta) : null;
+  if (hiddenDivergence) {
     const label = hiddenDivergence.type === "HIDDEN_BULLISH" ? "HIDDEN-BULLISH-DIVERGENCE" : "HIDDEN-BEARISH-DIVERGENCE";
     const details = {
       previousPivotTs: hiddenDivergence.previousPivot.ts, currentPivotTs: hiddenDivergence.currentPivot.ts,
