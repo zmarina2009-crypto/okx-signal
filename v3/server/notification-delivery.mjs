@@ -70,6 +70,8 @@ export async function deliverSignalNotifications(signal, schedule, subscriptions
   const env = options.env || process.env;
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const tasks = [];
+  const isHiddenDivergence = signal.alertType === "hidden-divergence" || String(signal.label || "").startsWith("HIDDEN-");
+  const notificationCategory = isHiddenDivergence ? "СКРЫТАЯ ДИВЕРГЕНЦИЯ" : "SCALPING";
 
   if (channels.includes("telegram") && !skipDeliveryIds.has(signal.id + ":telegram")) {
     tasks.push((async () => {
@@ -86,7 +88,7 @@ export async function deliverSignalNotifications(signal, schedule, subscriptions
       } else {
         try {
           const text = [
-            "OKX SIGNAL PRO V3 • SCALPING",
+            "OKX SIGNAL PRO V3 • " + notificationCategory,
             (signal.direction === "LONG" ? "🟢 " : "🔴 ") + signal.direction + " • " + signal.pair + " • " + signal.tf,
             "Цена: " + Number(signal.price).toLocaleString("en-US", { maximumFractionDigits: 8 }),
             signal.message,
@@ -138,7 +140,7 @@ export async function deliverSignalNotifications(signal, schedule, subscriptions
           await sendWebPush({
             subscription,
             payload: {
-              title: "OKX Signal Pro • " + signal.direction,
+              title: "OKX Signal Pro • " + (isHiddenDivergence ? "Скрытая дивергенция • " : "") + signal.direction,
               body: signal.pair + " • " + signal.tf + " • " + signal.message,
               tag: signal.id,
               data: { url: "/okx-signal/v3/" }
