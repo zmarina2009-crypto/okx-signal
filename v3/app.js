@@ -832,7 +832,7 @@
   });
 
   const settingInputs = [
-    "volume-rsi-enabled", "bos-enabled", "bos-alerts", "require-bos",
+    "volume-rsi-enabled", "hidden-divergence-enabled", "hidden-divergence-min-rsi", "bos-enabled", "bos-alerts", "require-bos",
     "long-enabled", "short-enabled", "group-signals", "volume-period",
     "volume-multiplier", "rsi-length", "rsi-oversold", "rsi-overbought",
     "swing-length", "cooldown-seconds", "rsi-cluster-atr", "regime-enabled", "regime-flat-filter",
