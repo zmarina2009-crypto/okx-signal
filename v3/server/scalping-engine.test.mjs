@@ -5,6 +5,7 @@ import {
   createInitialState,
   evaluateScalpingBars,
   hiddenDivergenceRsiSeries,
+  detectHiddenDivergence,
   normalizePair,
   normalizeTimeframe,
   rsiSeries
@@ -196,4 +197,13 @@ test("hidden-divergence RSI series matches v2 rolling RSI", () => {
   assert.equal(values[2], null);
   assert.ok(Math.abs(values[3] - 83.3333333333) < 1e-8);
   assert.equal(values[4], 60);
+});
+
+
+test("hidden divergence rejects pivots without valid RSI values, matching v2", () => {
+  const closes = [100,101.548,102.341,105.056,101.992,98.672,100.902,103.697,100.251,101.472,104.619,109.258,112.105,111.652,111.474,110.048,109.628,109.264,106.633,111.497,115.976,119.157,122.193,126.173,129.516,134.42,138.788,135.238,138.571,142.614,145.659,140.903,138.843,135.91,136.694,133.26,129.257,130.11,128.825,132.162,134.311];
+  const bars = pivotCandles(closes);
+  const values = new Array(bars.length).fill(null);
+  values[18] = 60;
+  assert.equal(detectHiddenDivergence(bars, values, 2, 2), null);
 });
