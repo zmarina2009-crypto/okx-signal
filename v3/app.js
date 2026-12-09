@@ -32,6 +32,7 @@
     rsiClusterAtrMultiplier: 1,
     groupSignals: true,
     hiddenDivergenceEnabled: true,
+    hiddenDivergenceSwingLength: 3,
     hiddenDivergenceMinRsiDelta: 2
   };
 
@@ -566,6 +567,7 @@
     setValue("swing-length", scalping.swingLength);
     setValue("cooldown-seconds", scalping.cooldownSeconds);
     setValue("rsi-cluster-atr", scalping.rsiClusterAtrMultiplier);
+    setValue("hidden-divergence-swing-length", scalping.hiddenDivergenceSwingLength);
     setValue("hidden-divergence-min-rsi", scalping.hiddenDivergenceMinRsiDelta);
 
 
@@ -711,6 +713,7 @@
       ...state.config.scalping,
       volumeRsiEnabled: $("volume-rsi-enabled").checked,
       hiddenDivergenceEnabled: $("hidden-divergence-enabled").checked,
+      hiddenDivergenceSwingLength: readNumber("hidden-divergence-swing-length"),
       hiddenDivergenceMinRsiDelta: readNumber("hidden-divergence-min-rsi"),
       bosEnabled: $("bos-enabled").checked,
       bosAlerts: $("bos-alerts").checked,
@@ -832,7 +835,7 @@
   });
 
   const settingInputs = [
-    "volume-rsi-enabled", "hidden-divergence-enabled", "hidden-divergence-min-rsi", "bos-enabled", "bos-alerts", "require-bos",
+    "volume-rsi-enabled", "hidden-divergence-enabled", "hidden-divergence-swing-length", "hidden-divergence-min-rsi", "bos-enabled", "bos-alerts", "require-bos",
     "long-enabled", "short-enabled", "group-signals", "volume-period",
     "volume-multiplier", "rsi-length", "rsi-oversold", "rsi-overbought",
     "swing-length", "cooldown-seconds", "rsi-cluster-atr", "regime-enabled", "regime-flat-filter",
