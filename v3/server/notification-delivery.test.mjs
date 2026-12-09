@@ -139,3 +139,41 @@ test("records channel delivery outcomes and removes expired Push subscriptions",
   assert.equal(state.deliveries.length, 1);
   assert.deepEqual(state.pushSubscriptions.map(item => item.endpoint), ["https://push.example/active"]);
 });
+
+test("labels hidden-divergence Telegram and Push notifications as a separate alert type", async () => {
+  const hidden = {
+    ...signal,
+    id: "hidden-divergence-1",
+    alertType: "hidden-divergence",
+    label: "HIDDEN-BULLISH-DIVERGENCE",
+    message: "Скрытая бычья дивергенция • продолжение тренда"
+  };
+  let telegramText = "";
+  let pushPayload = null;
+  const webPushModule = {
+    setVapidDetails() {},
+    async sendNotification(subscription, payload) { pushPayload = JSON.parse(payload); }
+  };
+  await deliverSignalNotifications(hidden, {
+    ...schedule,
+    channels: { push: false, telegram: true }
+  }, [], {
+    env: { TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_CHAT_ID: "test-chat" },
+    now: timestamp + 1_000,
+    fetchImpl: async (url, options) => {
+      telegramText = JSON.parse(options.body).text;
+      return { ok: true, json: async () => ({ ok: true, result: { message_id: 43 } }) };
+    }
+  });
+  await deliverSignalNotifications(hidden, {
+    ...schedule,
+    channels: { push: true, telegram: false }
+  }, [{ endpoint: "https://push.example/hidden", keys: { p256dh: "abcdefghijkl", auth: "abcdef" } }], {
+    env: { VAPID_PUBLIC_KEY: "public", VAPID_PRIVATE_KEY: "private", VAPID_SUBJECT: "mailto:alerts@example.org" },
+    now: timestamp + 1_000,
+    webPushModule
+  });
+  assert.match(telegramText, /СКРЫТАЯ ДИВЕРГЕНЦИЯ/);
+  assert.match(pushPayload.title, /Скрытая дивергенция/);
+  assert.match(pushPayload.body, /Скрытая бычья дивергенция/);
+});
