@@ -238,7 +238,9 @@ export function detectHiddenDivergence(bars, rsiValues, swingLength = DEFAULT_CO
     const previous = lows[lows.length - 2], current = lows[lows.length - 1];
     const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
     const rsiDelta = Number(previousRsi) - Number(currentRsi);
-    if (current.index === latestCandidateIndex && current.price > previous.price && Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+    if (current.index === latestCandidateIndex && current.price > previous.price &&
+        previousRsi != null && currentRsi != null &&
+        Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
       bullish = { type: "HIDDEN_BULLISH", direction: "LONG", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
     }
   }
@@ -246,7 +248,9 @@ export function detectHiddenDivergence(bars, rsiValues, swingLength = DEFAULT_CO
     const previous = highs[highs.length - 2], current = highs[highs.length - 1];
     const previousRsi = rsiValues[previous.index], currentRsi = rsiValues[current.index];
     const rsiDelta = Number(currentRsi) - Number(previousRsi);
-    if (current.index === latestCandidateIndex && current.price < previous.price && Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
+    if (current.index === latestCandidateIndex && current.price < previous.price &&
+        previousRsi != null && currentRsi != null &&
+        Number.isFinite(previousRsi) && Number.isFinite(currentRsi) && rsiDelta > 0 && rsiDelta >= minimumDelta) {
       bearish = { type: "HIDDEN_BEARISH", direction: "SHORT", previousPivot: previous, currentPivot: current, previousRsi, currentRsi, rsiDelta };
     }
   }
@@ -488,8 +492,11 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
     emitSignal({
       state, events, cfg, kind: "scalping", pair, tf, candle, direction: hiddenDivergence.direction,
       price: Number(candle.c), label,
-      message: (isLong ? "🟢 LONG • скрытая бычья дивергенция" : "🔴 SHORT • скрытая медвежья дивергенция") +
-        " • цена и RSI подтверждают продолжение тренда • " + pair + " • " + tf,
+      message: (isLong ? "🟢 LONG • HIDDEN BULLISH DIVERGENCE" : "🔴 SHORT • HIDDEN BEARISH DIVERGENCE") +
+        " • цена " + hiddenDivergence.previousPivot.price.toFixed(8).replace(/\\.?0+$/, "") +
+        " → " + hiddenDivergence.currentPivot.price.toFixed(8).replace(/\\.?0+$/, "") +
+        " • RSI " + hiddenDivergence.previousRsi.toFixed(1) + " → " + hiddenDivergence.currentRsi.toFixed(1) +
+        " (Δ " + hiddenDivergence.rsiDelta.toFixed(1) + ") • " + pair + " • " + tf,
       uniqueId: id, cooldownScope: "hidden-divergence", details, alertType: "hidden-divergence", now
     });
   }
