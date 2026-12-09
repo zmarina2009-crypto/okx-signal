@@ -96,7 +96,7 @@ test("emits a momentum RSI signal for trend continuation without requiring RSI 7
 test("detects confirmed hidden bullish divergence independently of market regime, like v2", () => {
   const closes = [100,101.548,102.341,105.056,101.992,98.672,100.902,103.697,100.251,101.472,104.619,109.258,112.105,111.652,111.474,110.048,109.628,109.264,106.633,111.497,115.976,119.157,122.193,126.173,129.516,134.42,138.788,135.238,138.571,142.614,145.659,140.903,138.843,135.91,136.694,133.26,129.257,130.11,128.825,132.162,134.311];
   const bars = pivotCandles(closes);
-  const config = { volumeRsiEnabled:false, hiddenDivergenceEnabled:true, hiddenDivergenceMinRsiDelta:2, rsiLength:5, swingLength:2, bosEnabled:false, bosAlerts:false, groupSignals:false };
+  const config = { volumeRsiEnabled:false, hiddenDivergenceEnabled:true, hiddenDivergenceMinRsiDelta:2, rsiLength:14, swingLength:2, bosEnabled:false, bosAlerts:false, groupSignals:false };
   const options = { now:bars.at(-1).ts+60000, config };
   const result = evaluateScalpingBars(bars,"ZEC","1m",options);
   const signal = result.events.find(event=>event.label==="HIDDEN-BULLISH-DIVERGENCE");
