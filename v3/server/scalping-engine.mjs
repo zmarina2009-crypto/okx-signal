@@ -257,7 +257,7 @@ function appendHistory(state, item) {
   return item;
 }
 
-function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius, now, cooldownScope, details }) {
+function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, price, label, message, uniqueId, zoneRadius, now, cooldownScope, details, alertType }) {
   if ((direction === "LONG" && !cfg.longEnabled) || (direction === "SHORT" && !cfg.shortEnabled)) return null;
   if (state.fired.includes(uniqueId)) return null;
 
@@ -272,6 +272,7 @@ function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, pri
   const item = appendHistory(state, {
     id: uniqueId,
     kind,
+    ...(alertType ? { alertType } : {}),
     pair,
     tf,
     direction,
@@ -287,6 +288,7 @@ function emitSignal({ state, events, cfg, kind, pair, tf, candle, direction, pri
   events.push({
     id: uniqueId,
     kind,
+    ...(alertType ? { alertType } : {}),
     pair,
     tf,
     direction,
@@ -466,7 +468,7 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
       price: Number(candle.c), label,
       message: (isLong ? "🟢 LONG • скрытая бычья дивергенция" : "🔴 SHORT • скрытая медвежья дивергенция") +
         " • цена и RSI подтверждают продолжение тренда • " + pair + " • " + tf,
-      uniqueId: id, cooldownScope: "hidden-divergence", details, now
+      uniqueId: id, cooldownScope: "hidden-divergence", details, alertType: "hidden-divergence", now
     });
   }
 
