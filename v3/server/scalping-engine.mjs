@@ -493,8 +493,8 @@ export function evaluateScalpingBars(rawBars, rawPair, rawTf, options = {}) {
       state, events, cfg, kind: "scalping", pair, tf, candle, direction: hiddenDivergence.direction,
       price: Number(candle.c), label,
       message: (isLong ? "🟢 LONG • HIDDEN BULLISH DIVERGENCE" : "🔴 SHORT • HIDDEN BEARISH DIVERGENCE") +
-        " • цена " + hiddenDivergence.previousPivot.price.toFixed(8).replace(/\\.?0+$/, "") +
-        " → " + hiddenDivergence.currentPivot.price.toFixed(8).replace(/\\.?0+$/, "") +
+        " • цена " + hiddenDivergence.previousPivot.price.toFixed(8).replace(/\.?0+$/, "") +
+        " → " + hiddenDivergence.currentPivot.price.toFixed(8).replace(/\.?0+$/, "") +
         " • RSI " + hiddenDivergence.previousRsi.toFixed(1) + " → " + hiddenDivergence.currentRsi.toFixed(1) +
         " (Δ " + hiddenDivergence.rsiDelta.toFixed(1) + ") • " + pair + " • " + tf,
       uniqueId: id, cooldownScope: "hidden-divergence", details, alertType: "hidden-divergence", now
