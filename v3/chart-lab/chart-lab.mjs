@@ -13,6 +13,7 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
     timeframe: "15m",
     candles: [],
     loading: false,
+    requestId: 0,
     chart: null,
     candleSeries: null,
     volumeSeries: null,
@@ -290,10 +291,14 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
     return parsed;
   }
 
-  async function loadCandles({ fitContent = false, quiet = false } = {}) {
-    if (state.loading) return;
+  async function loadCandles({ fitContent = false, quiet = false, force = false } = {}) {
+    if (state.loading && !force) return;
+    if (force) state.controller?.abort();
+
+    const requestId = ++state.requestId;
+    const controller = new AbortController();
     state.loading = true;
-    state.controller = new AbortController();
+    state.controller = controller;
     const requestStartedAt = Date.now();
 
     if (!quiet && !state.candles.length) showLoading(true);
@@ -301,7 +306,9 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
     setStatus("Обновление данных…", "idle");
 
     try {
-      const parsed = await fetchCandles(state.pair, state.timeframe, state.controller.signal);
+      const parsed = await fetchCandles(state.pair, state.timeframe, controller.signal);
+      if (requestId !== state.requestId) return;
+
       if (!state.candles.length || fitContent) applyInitialData(parsed.candles, true);
       else applyIncrementalData(parsed.candles);
 
@@ -317,19 +324,20 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
         " · " + (Date.now() - requestStartedAt) + " мс";
       setStatus("Данные получены · REST polling", "ok");
     } catch (error) {
-      if (error?.name !== "AbortError") {
+      if (requestId === state.requestId && error?.name !== "AbortError") {
         const message = String(error?.message || error);
         showError(message + " Проверь сеть или повтори запрос.");
         setStatus("Ошибка получения данных", "error");
         $("update-info").textContent = "Последнее успешное обновление может быть устаревшим.";
       }
     } finally {
-      state.loading = false;
-      state.controller = null;
-      showLoading(false);
+      if (requestId === state.requestId) {
+        state.loading = false;
+        state.controller = null;
+        showLoading(false);
+      }
     }
   }
-
   function restartRefreshTimer() {
     if (state.refreshTimer) clearInterval(state.refreshTimer);
     state.refreshTimer = setInterval(() => {
@@ -345,7 +353,7 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
       button.setAttribute("aria-pressed", String(active));
     });
     state.candles = [];
-    loadCandles({ fitContent: true });
+    loadCandles({ fitContent: true, force: true });
   }
 
   function bindControls() {
@@ -353,7 +361,7 @@ import { auditCandleContinuity, parseOkxCandleRows, toOkxBar } from "./market-da
       state.pair = event.target.value;
       state.candles = [];
       updateInstrumentLabels();
-      loadCandles({ fitContent: true });
+      loadCandles({ fitContent: true, force: true });
     });
 
     $("timeframes").addEventListener("click", event => {
